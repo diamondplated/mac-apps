@@ -28,7 +28,7 @@ coremltools==9.0
 open_clip_torch==4.2.1
 # Stays below 2: coremltools 9.0's torch frontend calls int() on one-element
 # arrays, which NumPy 2.4 and 2.5 reject, so OpenCLIP conversion fails.
-numpy<2.0
+numpy<3.0
 
 # basicsr is deliberately NOT here. It was pulled in for two architecture
 # classes, and it:
