@@ -13,7 +13,7 @@
 # (max abs diff 0.00114). Measured beats tabulated — but if a future model
 # trips on it, 2.7.1 is the fallback that is inside coremltools' tested range
 # and still clears the critical advisory.
-torch==2.14.1
+torch==2.15.0
 coremltools==9.0
 # open_clip 3.x needs the trace in convert_openclip.py that skips PyTorch's
 # fused attention kernel; coremltools 9.0 can't convert that op. 4.x builds
@@ -25,7 +25,7 @@ coremltools==9.0
 # (cosine >= 0.999999 on 8 fixed images and 8 fixed prompts). That comparison is
 # the gate for any further bump here, since a changed activation or attention
 # path changes embeddings without raising an error.
-open_clip_torch==4.2.1
+open_clip_torch==4.2.2
 # Stays below 2: coremltools 9.0's torch frontend calls int() on one-element
 # arrays, which NumPy 2.4 and 2.5 reject, so OpenCLIP conversion fails.
 numpy<2.0
