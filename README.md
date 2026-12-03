@@ -13,10 +13,10 @@ Andrew's native macOS apps, one repository:
   Formerly `diamondplated/sift`.
 
 Latent and Sift build and test on their own, and Mac Tools bundles a signed copy of
-each. Their Homebrew casks in the
-[diamondplated Homebrew tap](https://github.com/diamondplated/homebrew-tap) still
-point at the archived standalone releases; Mac Tools updates a cask-installed copy
-in place.
+each. Their Homebrew casks are in the
+[diamondplated Homebrew tap](https://github.com/diamondplated/homebrew-tap): Latent's
+downloads from this repository's `latent-v` releases, and Sift's still points at the
+archived standalone Sift releases. Mac Tools updates a cask-installed copy in place.
 Everything here is MIT licensed.
 
 | App | What it does | Requires |

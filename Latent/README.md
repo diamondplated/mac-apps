@@ -62,7 +62,8 @@ files stay exactly where they are, and everything the app can do runs on your ow
 brew install --cask diamondplated/tap/latent
 ```
 
-Or grab the zip from [Releases](https://github.com/diamondplated/latent/releases/latest)
+Or grab the zip from this repository's [Releases](https://github.com/diamondplated/mac-apps/releases)
+page, under the newest `latent-v` tag
 (Apple silicon, macOS 14+).
 
 **macOS will block the first launch** — the current downloadable build is ad-hoc signed and is not
