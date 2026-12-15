@@ -20,6 +20,9 @@ set -eu
 
 PROJECT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 ENTITLEMENTS_DIR="$PROJECT_DIR/AppStore"
+# The store edition's own identifier. It must match AppIdentity.storeBundleIdentifier,
+# and it cannot change once a build has been uploaded.
+STORE_IDENTIFIER=dev.blumhardt.screenwren
 SOURCE_APP=
 OUTPUT_DIR="$PROJECT_DIR/dist/app-store"
 
@@ -80,8 +83,14 @@ HELPER_PLIST="$HELPER_APP/Contents/Info.plist"
 ditto "$SOURCE_APP" "$STAGING_APP"
 test -d "$HELPER_APP"
 
+# Its own identifier gives the store edition its own preferences, permissions and login
+# item, and keeps Mac Tools from treating it as the copy it manages.
+grep -qF "\"$STORE_IDENTIFIER\"" "$PROJECT_DIR/Sources/ScreenWren/AppSandbox.swift"
+plutil -replace CFBundleIdentifier -string "$STORE_IDENTIFIER" "$MAIN_PLIST"
+plutil -replace CFBundleIdentifier -string "$STORE_IDENTIFIER.LoginItem" "$HELPER_PLIST"
 MAIN_IDENTIFIER=$(plutil -extract CFBundleIdentifier raw "$MAIN_PLIST")
 HELPER_IDENTIFIER=$(plutil -extract CFBundleIdentifier raw "$HELPER_PLIST")
+test "$MAIN_IDENTIFIER" = "$STORE_IDENTIFIER"
 MAIN_VERSION=$(plutil -extract CFBundleShortVersionString raw "$MAIN_PLIST")
 test "$HELPER_IDENTIFIER" = "$MAIN_IDENTIFIER.LoginItem"
 case "$MAIN_VERSION" in

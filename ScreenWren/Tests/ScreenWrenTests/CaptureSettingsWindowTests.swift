@@ -66,6 +66,17 @@ final class CaptureSettingsWindowTests: XCTestCase {
         XCTAssertFalse(AppSandbox.isActive(environment: ["HOME": "/Users/someone", "APP_SANDBOX": "1"]))
     }
 
+    func testStoreEditionHasItsOwnIdentifierAndEveryOtherHostIsTheDirectBuild() {
+        XCTAssertEqual(AppIdentity.bundleIdentifier(of: "dev.blumhardt.screenwren"), "dev.blumhardt.screenwren")
+        XCTAssertEqual(AppIdentity.loginItemIdentifier(of: "dev.blumhardt.screenwren"), "dev.blumhardt.screenwren.LoginItem")
+        for host in ["io.github.diamondplated.ScreenWren", "com.apple.dt.xctest.tool", "dev.blumhardt.screenwren.LoginItem", nil] {
+            XCTAssertEqual(AppIdentity.bundleIdentifier(of: host), "io.github.diamondplated.ScreenWren")
+            XCTAssertEqual(AppIdentity.loginItemIdentifier(of: host), "io.github.diamondplated.ScreenWren.LoginItem")
+        }
+        // The Mac Tools bridge belongs to the direct build alone.
+        XCTAssertEqual(MacToolsSettingsBridge.bundleIdentifier, AppIdentity.directBundleIdentifier)
+    }
+
     @MainActor func testWindowShowsWhatIsSavedAndLaysOutWithoutClipping() throws {
         try withWindow(prepare: { saved in
             saved.destination = .pin

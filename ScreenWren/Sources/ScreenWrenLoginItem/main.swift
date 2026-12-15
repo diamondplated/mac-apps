@@ -1,7 +1,13 @@
 import AppKit
 import Darwin
 
-let mainBundleIdentifier = "io.github.diamondplated.ScreenWren"
+// The helper is always the app's identifier plus ".LoginItem", in both editions. Reading
+// its own identifier needs no access to the enclosing bundle, which matters in the sandbox.
+let helperSuffix = ".LoginItem"
+let ownBundleIdentifier = Bundle.main.bundleIdentifier ?? ""
+let mainBundleIdentifier = ownBundleIdentifier.hasSuffix(helperSuffix)
+    ? String(ownBundleIdentifier.dropLast(helperSuffix.count))
+    : "io.github.diamondplated.ScreenWren"
 let helperURL = Bundle.main.bundleURL
 let mainAppURL = helperURL
     .deletingLastPathComponent()

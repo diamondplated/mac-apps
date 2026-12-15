@@ -355,7 +355,7 @@ final class ShortcutManager: NSObject {
 
 @MainActor
 final class LaunchAtLoginController {
-    private let service = SMAppService.loginItem(identifier: "io.github.diamondplated.ScreenWren.LoginItem")
+    private let service = SMAppService.loginItem(identifier: AppIdentity.loginItemIdentifier())
 
     var isEnabled: Bool { service.status == .enabled }
 
@@ -377,7 +377,7 @@ final class LaunchAtLoginController {
             .appendingPathComponent("Contents/Library/LoginItems/ScreenWrenLoginItem.app")
         let installedURL = URL(fileURLWithPath: "/Applications/ScreenWren.app")
         guard bundle.bundleURL.resolvingSymlinksInPath() == installedURL.resolvingSymlinksInPath(),
-              bundle.bundleIdentifier == "io.github.diamondplated.ScreenWren",
+              bundle.bundleIdentifier == AppIdentity.bundleIdentifier(),
               FileManager.default.fileExists(atPath: helperURL.path) else {
             throw NSError(domain: "ScreenWren.LoginItemRepair", code: 1, userInfo: [
                 NSLocalizedDescriptionKey: "Run --repair-login-item from /Applications/ScreenWren.app, with its embedded login helper."

@@ -124,6 +124,8 @@ codesign --verify --deep --strict "$STORE_APP"
 "$PROJECT_DIR/scripts/check-signing.sh" "$STORE_APP" "$STORE_HELPER"
 require_entitlement "$STORE_APP" com.apple.security.app-sandbox
 require_entitlement "$STORE_HELPER" com.apple.security.app-sandbox
+test "$(plutil -extract CFBundleIdentifier raw "$STORE_APP/Contents/Info.plist")" = dev.blumhardt.screenwren
+test "$(plutil -extract CFBundleIdentifier raw "$STORE_HELPER/Contents/Info.plist")" = dev.blumhardt.screenwren.LoginItem
 test "$(plutil -extract LSApplicationCategoryType raw "$STORE_APP/Contents/Info.plist")" = public.app-category.utilities
 if plutil -extract MacToolsSettingsProtocolVersion raw "$STORE_APP/Contents/Info.plist" >/dev/null 2>&1; then
     echo "ScreenWren's App Store copy still asks Mac Tools to manage it." >&2
