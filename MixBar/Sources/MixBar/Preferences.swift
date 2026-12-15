@@ -3,7 +3,8 @@ import ServiceManagement
 import MixBarCore
 
 final class Preferences {
-    static let identifier = "com.andrew.mixbar"
+    /// The direct build's identifier, or the App Store edition's own when that is the copy running.
+    static let identifier = AppIdentity.bundleIdentifier()
     static let changed = Notification.Name("com.andrew.mactools.settingsChanged")
     static let statusRequest = Notification.Name("com.andrew.mixbar.statusRequest")
     static let statusReply = Notification.Name("com.andrew.mixbar.statusReply")
@@ -36,6 +37,8 @@ final class Preferences {
         }
         store.write(patch, nameFor: nameFor)
         defaults.synchronize()
+        // The App Store edition has no manager to tell; its own window applies the change.
+        guard !AppSandbox.isActive() else { return }
         DistributedNotificationCenter.default().postNotificationName(Self.changed, object: Self.identifier, userInfo: nil, deliverImmediately: true)
     }
 

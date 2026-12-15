@@ -6,6 +6,11 @@ import MixBarCore
 import MixBarDSP
 
 if CommandLine.arguments.dropFirst().first == "--mac-tools-settings" {
+    // The App Store edition keeps its settings in its own window and container.
+    if AppSandbox.isActive() {
+        FileHandle.standardError.write(Data("MixBar settings: this copy manages its own settings.\n".utf8))
+        exit(EXIT_FAILURE)
+    }
     exit(Preferences.runCommand(Array(CommandLine.arguments.dropFirst())))
 }
 if CommandLine.arguments.contains("--self-check") {
@@ -54,9 +59,8 @@ if CommandLine.arguments.contains("--self-check") {
           (try? SettingsPatch(data: Data("{\"remembersVolumes\":true,\"appVolumes\":[{\"bundleIdentifier\":\"com.apple.Music\",\"name\":\"x\",\"volume\":0.5,\"muted\":false,\"outputDeviceUID\":null}]}".utf8))) != nil
     else { exit(1) }
     _ = samples
-    // Symbol lookups only: no tap, aggregate device, audio IO or permission prompt.
-    let tapSymbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "AudioHardwareCreateProcessTap") != nil
-    print("Process taps: \(Preferences.audioControlAvailable && tapSymbol ? "available" : "unavailable (needs macOS 14.2)").")
+    // An availability check only: no tap, aggregate device, audio IO or permission prompt.
+    print("Process taps: \(Preferences.audioControlAvailable ? "available" : "unavailable (needs macOS 14.2)").")
     print("MixBar self-check passed (no process tap, aggregate device, audio IO, volume change or permission prompt).")
     exit(0)
 }
@@ -67,6 +71,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var mixer: MixerController!
     var item: NSStatusItem!
     let popover = NSPopover()
+    /// Only the App Store edition has one; the direct build's settings live in Mac Tools.
+    private var settingsWindow: SettingsWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         mixer = MixerController()
@@ -112,11 +118,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// so fall back to opening the manager, then to an install alert.
     func openSettings() {
         popover.performClose(nil)
+        if AppSandbox.isActive() { return showOwnSettings() }
         guard let page = URL(string: "mactools://app/mixBar") else { return }
         NSWorkspace.shared.open(page, configuration: NSWorkspace.OpenConfiguration()) { [weak self] _, error in
             guard error != nil else { return }
             Task { @MainActor in self?.openManager() }
         }
+    }
+
+    private func showOwnSettings() {
+        if settingsWindow == nil {
+            let controller = SettingsWindowController(mixer: mixer)
+            controller.openPrivacySettings = { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.openPrivacySettings()
+                    self?.mixer.retryAll()
+                }
+            }
+            settingsWindow = controller
+        }
+        settingsWindow?.show()
     }
 
     private func openManager() {

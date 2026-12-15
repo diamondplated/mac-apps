@@ -87,6 +87,25 @@ require_entitlement() {
 }
 require_entitlement "$APPEX" com.apple.security.app-sandbox
 require_entitlement "$APP/Contents/Resources/Applications/MixBar.app" com.apple.security.device.audio-input
+# MixBar's App Store edition is the same binary signed again for the sandbox. Check its
+# structure only: running an ad-hoc sandboxed copy here would create MixBar's container
+# and ask for audio access under a throwaway signature.
+sh -n "$PROJECT_DIR/MixBar/build-app-store.sh"
+MIXBAR_STORE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/mixbar-store.XXXXXX")
+"$PROJECT_DIR/MixBar/build-app-store.sh" --from "$APP/Contents/Resources/Applications/MixBar.app" --output "$MIXBAR_STORE_DIR" >/dev/null
+MIXBAR_STORE_APP="$MIXBAR_STORE_DIR/MixBar.app"
+codesign --verify --strict "$MIXBAR_STORE_APP"
+"$PROJECT_DIR/scripts/check-signing.sh" "$MIXBAR_STORE_APP"
+require_entitlement "$MIXBAR_STORE_APP" com.apple.security.app-sandbox
+require_entitlement "$MIXBAR_STORE_APP" com.apple.security.device.audio-input
+test "$(plutil -extract CFBundleIdentifier raw "$MIXBAR_STORE_APP/Contents/Info.plist")" = dev.blumhardt.mixbar
+test "$(plutil -extract LSMinimumSystemVersion raw "$MIXBAR_STORE_APP/Contents/Info.plist")" = 14.2
+test "$(plutil -extract LSApplicationCategoryType raw "$MIXBAR_STORE_APP/Contents/Info.plist")" = public.app-category.music
+if plutil -extract MacToolsSettingsProtocolVersion raw "$MIXBAR_STORE_APP/Contents/Info.plist" >/dev/null 2>&1; then
+    echo "MixBar's App Store copy still asks Mac Tools to manage it." >&2
+    exit 1
+fi
+rm -rf "$MIXBAR_STORE_DIR"
 # Latent's model weights are third-party and user-installed; Mac Tools must never redistribute them.
 for resource in Models Tokenizer; do
     test ! -e "$APP/Contents/Resources/Applications/Latent.app/Contents/Resources/$resource"
