@@ -181,6 +181,12 @@ public struct SchemaList: View {
         .background(selected == column.name ? Color.accentColor.opacity(0.12) : .clear)
         .contentShape(Rectangle())
         .onTapGesture { onSelect(column.name) }
+        // 🔴 A tap gesture is invisible to VoiceOver and to Full Keyboard Access: the row was four
+        // separate pieces of text and no way to choose it. One element, announced as a button,
+        // whose default action is the tap.
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected == column.name ? [.isButton, .isSelected] : [.isButton])
+        .accessibilityAction(.default) { onSelect(column.name) }
     }
 }
 
@@ -194,6 +200,12 @@ private struct MissingBar: View {
 
     private let width: CGFloat = 34
 
+    /// The tooltip, and what VoiceOver reads in place of three unlabelled coloured segments.
+    private var summary: String {
+        "\(countText(profile.nNull)) null · \(countText(profile.nEmpty)) empty · "
+            + "\(countText(profile.nNullish)) null-like · \(countText(profile.nUncastable)) won't cast"
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             segment(profile.nNull, .orange)
@@ -204,8 +216,9 @@ private struct MissingBar: View {
         .frame(width: width, height: 5)
         .background(.quaternary)
         .clipShape(RoundedRectangle.sift())
-        .help("\(countText(profile.nNull)) null · \(countText(profile.nEmpty)) empty · "
-            + "\(countText(profile.nNullish)) null-like · \(countText(profile.nUncastable)) won't cast")
+        .help(summary)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(summary)
     }
 
     private func segment(_ n: Int, _ colour: Color) -> some View {

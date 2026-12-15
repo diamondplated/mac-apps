@@ -192,9 +192,14 @@ public func refreshOutcomeText(table: String, _ outcome: RefreshOutcome) -> Stri
 /// before they can fail, every failure that still reaches a user is from an unsigned source — where
 /// that sentence was speculation, and is now a provably wrong one.
 ///
-/// A refusal rather than a hidden affordance: the sentence names a fix the user can take (the path
-/// box has accepted a whole URL, query included, since T12), and a menu item that quietly vanished
-/// would teach them nothing.
+/// A refusal rather than a hidden affordance: the sentence names a fix the user can take (File →
+/// Open Location… has accepted a whole URL, query included, since T12), and a menu item that
+/// quietly vanished would teach them nothing.
+///
+/// It names the MENU ITEM. It used to say "the path box", which was the sidebar field this moved
+/// out of: nothing on screen has carried that name since, so the fix pointed at a thing the reader
+/// could not find. `theSignedRefusalNamesAPlaceThatExists` pins this half and `RemoteOpenTests`
+/// pins the engine's sentence for a refresh.
 ///
 /// Deliberately free of a `?` so it can join `nothingTheSidebarDrawsCanCarryASASSignature`'s sweep
 /// of every string this file renders, rather than needing an exemption the way the deleted note did.
@@ -202,7 +207,30 @@ public func signedReopenRefusal(_ t: SiftEngine.Table) -> String? {
     guard t.spec.remote?.signed == true else { return nil }
     return "\(t.name) was opened from a signed URL and Sift never saved the signature, so opening "
         + "it again would reach the server as an anonymous request \u{2014} paste the whole URL "
-        + "into the path box again."
+        + "into File \u{2192} Open Location\u{2026} again."
+}
+
+/// The three icon-only buttons on a source row.
+public enum SourceRowButton: Sendable, Equatable {
+    case export
+    case refresh
+    /// `armed` is the second click of the two-click close: see `SourceRow.closePressed`.
+    case close(armed: Bool)
+}
+
+/// What VoiceOver reads for one of them.
+///
+/// 🔴 Each button is a bare glyph, and its only words were a tooltip. A tooltip is drawn for a
+/// pointer that hovers; VoiceOver read all three as "button", on every row, with nothing to tell
+/// export from close. The label NAMES THE TABLE because the buttons belong to a row, and a list of
+/// eight identical "Close" buttons is no better than eight "button"s. The armed close says what
+/// the next press does, which is the one thing the red glyph is there to say.
+public func sourceRowButtonLabel(_ button: SourceRowButton, table: String) -> String {
+    switch button {
+    case .export: return "Export \(table)"
+    case .refresh: return "Check \(table) for new data"
+    case .close(let armed): return armed ? "Close \(table), press again to confirm" : "Close \(table)"
+    }
 }
 
 /// SF Symbols the sidebar draws that are not a format chip.
@@ -386,6 +414,8 @@ struct SourceRow: View {
                 .foregroundStyle(badge.tint)
                 .frame(width: 30, height: 30)
                 .background(badge.tint.opacity(0.18), in: RoundedRectangle.sift())
+                // Decoration: the format is in the subtitle beside it, in words.
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(table.name)
                     .font(.siftBodyStrong)
@@ -400,6 +430,7 @@ struct SourceRow: View {
                         Image(systemName: SidebarSymbol.remote)
                             .font(.siftCaption)
                             .foregroundStyle(.secondary)
+                            .accessibilityLabel("Remote source")
                     }
                     // Orange the moment a row was thrown away reading this file. The count itself is
                     // in the tooltip and the bad-rows sheet; this is the part you see without asking.
@@ -416,6 +447,7 @@ struct SourceRow: View {
             // A small, honest sign of life while the background count is still running.
             if table.rowCount == nil {
                 ProgressView().controlSize(.small).scaleEffect(0.6).frame(width: 14)
+                    .accessibilityLabel("Counting rows")
             }
             if offersRefresh(table) { refreshButton }
             exportButton
@@ -441,6 +473,7 @@ struct SourceRow: View {
         .buttonStyle(.plain)
         .frame(width: 20)
         .help("Export…")
+        .accessibilityLabel(sourceRowButtonLabel(.export, table: table.name))
         .opacity(hovering ? 1 : 0)
     }
 
@@ -457,6 +490,7 @@ struct SourceRow: View {
         .buttonStyle(.plain)
         .frame(width: 20)
         .help("Check the source for new data")
+        .accessibilityLabel(sourceRowButtonLabel(.refresh, table: table.name))
         .opacity(hovering ? 1 : 0)
     }
 
@@ -468,6 +502,7 @@ struct SourceRow: View {
         .buttonStyle(.plain)
         .frame(width: 20)
         .help(armed ? "Click again to close" : "Close")
+        .accessibilityLabel(sourceRowButtonLabel(.close(armed: armed), table: table.name))
         .opacity(hovering || armed ? 1 : 0)
     }
 

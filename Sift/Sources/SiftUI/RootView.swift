@@ -220,7 +220,7 @@ public struct RootView: View {
                 Label("Export", systemImage: ToolbarSymbol.export)
             }
             .disabled(!state.canExport)
-            .help("Write the open table out as CSV, Parquet, JSON or XLSX")
+            .help(exportToolbarHelp(state.session.distribution))
         }
         ToolbarItem(placement: .primaryAction) {
             Button { state.presentStaged() } label: {

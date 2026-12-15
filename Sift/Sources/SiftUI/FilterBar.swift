@@ -136,6 +136,12 @@ public struct FilterBar: View {
     }
 }
 
+/// What VoiceOver reads for a chip's ×: the whole filter, so two chips are told apart by ear the
+/// way they are by eye. The glyph alone was read as "multiplication sign, button".
+public func filterRemovalLabel(_ f: Filter) -> String {
+    "Remove filter: \(f.col) \(filterChipLabel(f))"
+}
+
 /// `.fchip`: bold column, the op label, and an × that removes it.
 private struct FilterChip: View {
     let filter: Filter
@@ -150,6 +156,7 @@ private struct FilterChip: View {
             }
             .buttonStyle(.plain)
             .help("Remove Filter")
+            .accessibilityLabel(filterRemovalLabel(filter))
         }
         .font(.siftMono)
         .padding(.horizontal, 7)
