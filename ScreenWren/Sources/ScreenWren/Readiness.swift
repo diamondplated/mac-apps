@@ -355,7 +355,7 @@ final class ShortcutManager: NSObject {
 
 @MainActor
 final class LaunchAtLoginController {
-    private let service = SMAppService.loginItem(identifier: "io.github.diamondplated.ScreenWren.LoginItem")
+    private let service = SMAppService.loginItem(identifier: AppIdentity.loginItemIdentifier())
 
     var isEnabled: Bool { service.status == .enabled }
 
@@ -377,7 +377,7 @@ final class LaunchAtLoginController {
             .appendingPathComponent("Contents/Library/LoginItems/ScreenWrenLoginItem.app")
         let installedURL = URL(fileURLWithPath: "/Applications/ScreenWren.app")
         guard bundle.bundleURL.resolvingSymlinksInPath() == installedURL.resolvingSymlinksInPath(),
-              bundle.bundleIdentifier == "io.github.diamondplated.ScreenWren",
+              bundle.bundleIdentifier == AppIdentity.bundleIdentifier(),
               FileManager.default.fileExists(atPath: helperURL.path) else {
             throw NSError(domain: "ScreenWren.LoginItemRepair", code: 1, userInfo: [
                 NSLocalizedDescriptionKey: "Run --repair-login-item from /Applications/ScreenWren.app, with its embedded login helper."
@@ -639,6 +639,25 @@ final class ReadinessWindowController: NSWindowController, NSWindowDelegate {
     }
 
     @objc private func relaunch() {
+        // The sandbox refuses to start the helper as a child process, and ignores launch
+        // arguments, so a sandboxed copy opens a new instance of itself and then quits.
+        // The new instance's shortcuts register once this one is gone.
+        if AppSandbox.isActive() {
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.createsNewApplicationInstance = true
+            NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { [weak self] application, _ in
+                let opened = application != nil
+                Task { @MainActor in
+                    if opened {
+                        NSApp.terminate(nil)
+                    } else {
+                        NSSound.beep()
+                        self?.messageLabel.stringValue = "Quit and reopen ScreenWren to finish permission setup."
+                    }
+                }
+            }
+            return
+        }
         let executable = Bundle.main.bundleURL
             .appendingPathComponent("Contents/Library/LoginItems/ScreenWrenLoginItem.app/Contents/MacOS/ScreenWrenLoginItem")
         guard FileManager.default.isExecutableFile(atPath: executable.path) else {
