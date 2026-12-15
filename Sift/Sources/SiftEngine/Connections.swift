@@ -261,6 +261,17 @@ extension Session {
     /// `Database` was opened with (frozen — §2), and the switch as it stands now.
     private var remoteUsableNow: Bool { allowRemoteAtLaunch && remoteConfig.allowRemote }
 
+    /// Refuse a change to the remote posture in the store edition.
+    ///
+    /// Both callers write `connections.json`. In the store edition the engine started from an
+    /// empty config whatever that file held (`Session.init`), so a write here would replace the
+    /// file with one that has lost every saved connection. Refusing is what makes "the file is
+    /// never rewritten" true rather than hoped for. `removeConnection` is left alone: with an empty
+    /// config it finds nothing to remove and writes nothing.
+    func requireNetworkEdition() throws {
+        guard distribution.reachesNetwork else { throw SessionError(storeEditionNoRemoteSentence) }
+    }
+
     /// Save a connection: Keychain first, then the file — and then, **only on a session that
     /// started permissive**, the extension and the live secret.
     ///
@@ -283,6 +294,7 @@ extension Session {
     /// `nil` for `credentialChain`, which by design stores nothing at all.
     public func addConnection(_ spec: ConnectionSpec, secret: String?) async throws -> ConnectionOutcome {
         try requireOpen()
+        try requireNetworkEdition()
         ownedWork.begin()
         defer { ownedWork.finish() }
         guard !remoteConfig.connections.contains(where: { $0.id == spec.id }) else {
@@ -441,6 +453,7 @@ extension Session {
     /// genuinely `.active` again on a session that started permissive.
     public func setAllowRemote(_ on: Bool) async throws -> ConnectionOutcome {
         try requireOpen()
+        try requireNetworkEdition()
         ownedWork.begin()
         defer { ownedWork.finish() }
         var next = remoteConfig
@@ -489,6 +502,10 @@ extension Session {
     /// first-use file consent and background readers cannot race these writes.
     public func installExtension(_ name: String) -> ExtensionState {
         guard !isClosing else { return .unavailable("This session is closing.") }
+        // The fourth gate the paragraph above says a new caller has to earn, and the one that
+        // does not depend on who is calling: the store edition downloads no code. Before the
+        // `loadedExtensions` check on purpose, so the answer is the same sentence every time.
+        guard distribution.downloadsExtensions else { return .unavailable(storeEditionNoRemoteSentence) }
         if database.loadedExtensions[name] == .loaded { return .loaded }
         database.loadExtensions([name], installMissing: true)
         return database.loadedExtensions[name]

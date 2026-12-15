@@ -328,7 +328,9 @@ public struct SourceSidebar: View {
                 .textSelection(.enabled)
                 .help("The DuckDB build Sift is reading your files with")
             Spacer(minLength: 4)
-            connectionsButton
+            // Not in the Mac App Store edition, which has no remote sources to connect to. A button
+            // that opens a screen whose every control is refused is worse than no button.
+            if state.offersRemoteSources { connectionsButton }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 12)

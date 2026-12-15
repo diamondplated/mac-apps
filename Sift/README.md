@@ -174,6 +174,8 @@ tool holding on to", with sizes, last-used times, and a purge button.
 sift/
   build-app.sh          builds Sift.app and its Quick Look extension (icon drawn with the Cocoa that ships in macOS)
   QuickLookExtension/   the extension's Info.plist and sandbox entitlements
+  build-app-store.sh    re-signs that build as the sandboxed Mac App Store edition (docs/APP_STORE.md)
+  AppStore/             the store edition's entitlements and privacy manifest
   scripts/fetch-duckdb.sh   downloads + checksum-verifies the pinned libduckdb
   Sources/
     CDuckDB/            the module map over duckdb.h
