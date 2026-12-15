@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<!-- Mac App Store edition of the Finder extension: no temporary exceptions. It can write
+     only to folders the user added in the RightHere app, which hands each one over through
+     the app group that build-app-store.sh adds. -->
+<key>com.apple.security.app-sandbox</key><true/>
+<!-- The extension shows no open panel. This is the entitlement that makes a folder handed
+     over by the app writable here rather than read-only. -->
+<key>com.apple.security.files.user-selected.read-write</key><true/>
+<!-- Its own bookmark for each folder, so it works with the app closed and after a restart. -->
+<key>com.apple.security.files.bookmarks.app-scope</key><true/>
+</dict></plist>

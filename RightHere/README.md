@@ -34,6 +34,10 @@ The extension does the work itself rather than handing it to the app, so there i
 
 Report a vulnerability as described in the repository's `SECURITY.md`.
 
+## Mac App Store edition
+
+`build-app-store.sh` signs the same two binaries again for the App Sandbox, with no temporary exceptions: the Finder items then work in folders chosen in the app, and the app has its own settings window. It has not been run in the sandbox or uploaded. [docs/APP_STORE.md](docs/APP_STORE.md) says how it works and what is left to prove.
+
 ## Development
 
 Run `swift test --package-path RightHere` from the repository root, then `RightHere/build-app.sh`, which builds a universal, hardened `dist/RightHere.app` with the extension embedded at `Contents/PlugIns/RightHereFinder.appex`, signed inside out (extension with its entitlements first, then the app; never `codesign --deep`). The build script accepts `SCREENWREN_SIGNING_IDENTITY` and `SCREENWREN_SIGNING_TIMESTAMP` (`secure` or `none`); otherwise it uses the existing ScreenWren signing configuration when available, falling back to ad-hoc signing. It never registers the extension: that happens when an installed copy is first opened. `RightHere --self-check` runs pure checks (menu contents, a temporary folder, patch validation) without touching Finder, the extension or preferences. `RIGHTHERE_WINDOW_SNAPSHOT=/dir/name.png swift test --package-path RightHere --filter WindowRenderTests` renders the window to PNG in light and dark, on and off. `Resources/generate-icon.swift <dir>` draws the icon set for `iconutil`.
