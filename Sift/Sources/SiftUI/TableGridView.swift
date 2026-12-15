@@ -69,6 +69,17 @@ public func gridState(columnCount: Int, scrollExtent: Int, rowCountKnown: Bool) 
     return .rows
 }
 
+/// What the grid says when it has columns and no rows.
+///
+/// Three sentences, because "No rows match the current filters." was the only one and it was
+/// drawn over a file that is simply empty and over a query that returned nothing. Neither has a
+/// filter to clear, so the sentence sent the user looking for one.
+public func emptyGridText(filtered: Bool, sqlMode: Bool) -> String {
+    if sqlMode { return "The query returned no rows." }
+    if filtered { return "No rows match the current filters." }
+    return "This table has no rows."
+}
+
 // MARK: - the representable
 
 /// The virtualized grid for one open table.
@@ -81,6 +92,7 @@ public struct TableGridView: NSViewRepresentable {
     private let onError: ((String) -> Void)?
     private let onFilterColumn: ((String) -> Void)?
     private let onCopyAs: ((SnippetDialect) -> Void)?
+    private let onSuccess: (() -> Void)?
 
     /// Both closures default to `nil` so the existing call site keeps compiling. `onColumnSelected`
     /// is where a plain header click lands once there is an inspector to select a column *in* (Task
@@ -91,12 +103,14 @@ public struct TableGridView: NSViewRepresentable {
         onColumnSelected: ((String) -> Void)? = nil,
         onError: ((String) -> Void)? = nil,
         onFilterColumn: ((String) -> Void)? = nil,
-        onCopyAs: ((SnippetDialect) -> Void)? = nil
+        onCopyAs: ((SnippetDialect) -> Void)? = nil,
+        onSuccess: (() -> Void)? = nil
     ) {
         self.model = model
         self.onColumnSelected = onColumnSelected
         self.onFilterColumn = onFilterColumn
         self.onCopyAs = onCopyAs
+        self.onSuccess = onSuccess
         self.onError = onError
     }
 
@@ -106,13 +120,16 @@ public struct TableGridView: NSViewRepresentable {
         bridge.onFilterColumn = onFilterColumn
         bridge.onCopyAs = onCopyAs
         bridge.onError = onError
+        bridge.onSuccess = onSuccess
         return bridge
     }
 
     public func makeNSView(context: Context) -> NSScrollView {
         let bridge = context.coordinator
 
-        let table = NSTableView(frame: .zero)
+        let table = GridTableView(frame: .zero)
+        // Edit > Copy and ⌘C. Weak, like every other closure the table or the model holds.
+        table.copyText = { [weak bridge] rows in bridge?.copyText(rows: rows) }
         table.rowHeight = gridRowHeight
         table.usesAlternatingRowBackgroundColors = true
         table.style = .plain
@@ -188,6 +205,48 @@ public struct TableGridView: NSViewRepresentable {
     }
 }
 
+// MARK: - copy
+
+/// The grid's table view, subclassed for exactly one thing: Edit > Copy.
+///
+/// 🔴 A plain `NSTableView` has no `copy:`, so with rows selected the Edit menu's Copy was greyed
+/// and ⌘C did nothing at all — in an app whose whole job is looking at rows. The menu item is
+/// nil-targeted (`AppDelegate.buildMenu`), so it reaches whichever view has focus; this is the
+/// view that has it after a click on a row.
+///
+/// What goes on the clipboard is `GridBridge.copyText(rows:)`'s decision, which a test can reach.
+/// This class only carries it to the pasteboard.
+final class GridTableView: NSTableView {
+    var copyText: ((IndexSet) -> String?)?
+
+    @objc func copy(_ sender: Any?) {
+        guard let text = copyText?(selectedRowIndexes) else {
+            // Nothing selected, or a selected row that has not arrived yet. A beep rather than
+            // a clipboard holding part of what the selection shows.
+            NSSound.beep()
+            return
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+}
+
+/// One cell as it goes on the clipboard: the value, with any tab or line break inside it turned
+/// into a space.
+///
+/// The rows are tab-separated, one per line, so a tab or a newline inside a value would move
+/// every later cell one column or one row over in whatever they are pasted into.
+///
+/// `Cell.display` and not the grid's glyph: NULL and the empty string both paste as an empty
+/// cell, which is what a spreadsheet means by one. The grid draws them differently because it is
+/// showing the file; the clipboard is handing values to something else.
+func clipboardField(_ cell: Cell) -> String {
+    String(
+        cell.display.map { (character: Character) -> Character in
+            character == "\t" || character.isNewline ? " " : character
+        })
+}
+
 // MARK: - every decision the representable delegates
 
 /// The data source and delegate, and the only testable half of this file.
@@ -211,6 +270,9 @@ public final class GridBridge: NSObject, NSTableViewDataSource, NSTableViewDeleg
     /// throw back to; without this the user's shift-click would simply do nothing, which is the
     /// silent failure this app exists to be the opposite of.
     public var onError: ((String) -> Void)?
+    /// A sort that worked. The counterpart of `onError`, and the only thing that takes the last
+    /// sort's failure off the banner: nothing else knows the next attempt went through.
+    public var onSuccess: (() -> Void)?
     /// "Filter…" on a header menu: show that column's values, where a filter is one click.
     public var onFilterColumn: ((String) -> Void)?
     /// "Copy As" on the table's context menu.
@@ -425,6 +487,24 @@ public final class GridBridge: NSObject, NSTableViewDataSource, NSTableViewDeleg
         scrolled(to: clip.documentVisibleRect)
     }
 
+    // MARK: - copy
+
+    /// Edit > Copy: these rows as tab-separated text, one line each, in row order. No header
+    /// line, which is what copying rows means in every spreadsheet this will be pasted into.
+    ///
+    /// `nil` when there is nothing honest to hand over: no rows, or a row whose block is not in
+    /// the cache (selected, then scrolled far enough away for it to be dropped). Part of a
+    /// selection on the clipboard would paste as though it were all of it.
+    func copyText(rows: IndexSet) -> String? {
+        guard !rows.isEmpty else { return nil }
+        var lines: [String] = []
+        for row in rows {
+            guard case .loaded(let cells) = model.rowSlot(at: row) else { return nil }
+            lines.append(cells.map(clipboardField).joined(separator: "\t"))
+        }
+        return lines.joined(separator: "\n")
+    }
+
     // MARK: - delegate: one cell
 
     public func tableView(
@@ -512,7 +592,12 @@ public final class GridBridge: NSObject, NSTableViewDataSource, NSTableViewDeleg
         let next = nextSort(for: column, current: model.table.qspec.sort)
         Task { [weak self] in
             guard let self else { return }
-            do { try await model.setSort(next) } catch { onError?(error.localizedDescription) }
+            do {
+                try await model.setSort(next)
+                onSuccess?()
+            } catch {
+                onError?(error.localizedDescription)
+            }
         }
     }
 
@@ -574,7 +659,12 @@ public final class GridBridge: NSObject, NSTableViewDataSource, NSTableViewDeleg
         let next = direction.map { [QuerySpec.SortTerm(column: column, direction: $0)] } ?? []
         Task { [weak self] in
             guard let self else { return }
-            do { try await model.setSort(next) } catch { onError?(error.localizedDescription) }
+            do {
+                try await model.setSort(next)
+                onSuccess?()
+            } catch {
+                onError?(error.localizedDescription)
+            }
         }
     }
 

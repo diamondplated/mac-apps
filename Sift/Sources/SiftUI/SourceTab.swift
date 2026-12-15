@@ -88,7 +88,7 @@ public struct SourceTab: View {
                             // Surfaced, never swallowed: the button's whole promise is that the next
                             // read comes off the file, and a failure that says nothing leaves the
                             // user believing it did.
-                            state.banner = error.localizedDescription
+                            state.fail(error.localizedDescription)
                         }
                     }
                 }
@@ -101,7 +101,7 @@ public struct SourceTab: View {
                             _ = try await state.session.stageNow(table.name, force: true)
                             await state.refresh()
                         } catch {
-                            state.banner = error.localizedDescription
+                            state.fail(error.localizedDescription)
                         }
                     }
                 }

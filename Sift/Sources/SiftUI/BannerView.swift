@@ -163,7 +163,7 @@ public func reopenFix(for note: String, spec: SourceSpec) -> ReopenFix? {
 /// Order is the web's, and it is a priority order rather than a chronological one: the job that is
 /// running now, then the job that failed, then what the file itself needs said about it, then what
 /// this *view* of the file cannot reach, then what the engine cannot do at all, and last the one
-/// free-text error slot.
+/// free-text slots: a notice about something that worked, then the error.
 public struct BannerStack: View {
     private let state: AppState
 
@@ -193,6 +193,15 @@ public struct BannerStack: View {
                     }
                 }
             }
+            // What the last action has to say when it WORKED. Azure, the same tint the file's own
+            // notes use, and never the red below — see `AppState.notice`.
+            if let notice = state.notice {
+                BannerRow(.info) {
+                    Text(notice).textSelection(.enabled)
+                    Spacer(minLength: 12)
+                    Button("Dismiss") { state.notice = nil }
+                }
+            }
             // The one free-text slot: whatever the last user action threw. Dismissible because
             // nothing else clears it — it is not derived from any state that changes on its own.
             if let banner = state.banner {
@@ -210,6 +219,7 @@ public struct BannerStack: View {
     private var visibleCount: Int {
         var count = missingExtensionsBanner(extensionsNeedingWarning(state.currentExtensions)).count
         if state.banner != nil { count += 1 }
+        if state.notice != nil { count += 1 }
         if let table = state.active {
             count += table.notes.count
             if table.staging != nil { count += 1 }

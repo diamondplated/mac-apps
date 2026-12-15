@@ -48,13 +48,18 @@ public struct FilterBar: View {
     private let model: TableViewModel
     @Binding private var showSQL: Bool
     private let onError: (String) -> Void
+    private let onSuccess: (() -> Void)?
 
+    /// `onSuccess` comes AFTER `onError` and defaults to nil, so every existing call site that
+    /// passes the error handler as a trailing closure still means what it meant.
     public init(
-        model: TableViewModel, showSQL: Binding<Bool>, onError: @escaping (String) -> Void
+        model: TableViewModel, showSQL: Binding<Bool>, onError: @escaping (String) -> Void,
+        onSuccess: (() -> Void)? = nil
     ) {
         self.model = model
         self._showSQL = showSQL
         self.onError = onError
+        self.onSuccess = onSuccess
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -119,7 +124,14 @@ public struct FilterBar: View {
     /// and change nothing.
     private func apply(_ next: [Filter]) {
         Task {
-            do { try await model.setFilters(next) } catch { onError(error.localizedDescription) }
+            do {
+                try await model.setFilters(next)
+                // Said out loud because nothing else can: the banner may still be showing the
+                // failure of the filter before this one.
+                onSuccess?()
+            } catch {
+                onError(error.localizedDescription)
+            }
         }
     }
 }

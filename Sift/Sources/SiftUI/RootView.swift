@@ -35,9 +35,13 @@ public struct RootView: View {
                     // separate strips.
                     VStack(spacing: 0) {
                         BannerStack(state: state)
-                        FilterBar(model: model, showSQL: $showSQL) { state.banner = $0 }
+                        FilterBar(
+                            model: model, showSQL: $showSQL, onError: { state.fail($0) },
+                            onSuccess: { state.succeeded() })
                         if showSQL {
-                            SQLConsole(model: model) { state.banner = $0 }
+                            SQLConsole(
+                                model: model, onError: { state.fail($0) },
+                                onSuccess: { state.succeeded() })
                                 .transition(.opacity.combined(with: .move(edge: .top)))
                         }
                     }
@@ -52,7 +56,8 @@ public struct RootView: View {
                             state.inspectorVisible = true
                         },
                         onCopyAs: { dialect in Task { await state.copySnippet(dialect) } },
-                        onError: { state.banner = $0 })
+                        onError: { state.fail($0) },
+                        onSuccess: { state.succeeded() })
                 } else {
                     BannerStack(state: state)
                     NothingOpenYet(onOpen: onOpen)
@@ -129,7 +134,9 @@ public struct RootView: View {
             switch which {
             case .export(let name):
                 if let t = state.tables.first(where: { $0.name == name }) {
-                    ExportSheet(session: state.session, table: t) { state.banner = $0 }
+                    // The sentence is "Wrote 1.5 MB to …": a success, so it is announced as a
+                    // notice. It used to be handed to the error slot and drawn in red.
+                    ExportSheet(session: state.session, table: t) { state.announce($0) }
                 } else {
                     SheetSubjectGone()
                 }
@@ -306,6 +313,7 @@ private struct TableGrid: View {
     let onFilterColumn: (String) -> Void
     let onCopyAs: (SnippetDialect) -> Void
     let onError: (String) -> Void
+    let onSuccess: () -> Void
 
     private var state: GridState {
         gridState(
@@ -317,7 +325,7 @@ private struct TableGrid: View {
         Group {
             switch state {
             case .noColumns:
-                Text("No columns.")
+                Text("This table has no columns to show.")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .noRows, .rows:
@@ -331,14 +339,17 @@ private struct TableGrid: View {
                 // place that error can go.
                 TableGridView(
                     model: model, onColumnSelected: onColumnSelected, onError: onError,
-                    onFilterColumn: onFilterColumn, onCopyAs: onCopyAs)
+                    onFilterColumn: onFilterColumn, onCopyAs: onCopyAs, onSuccess: onSuccess)
                     .id(model.name)
                     // The "no rows match" state deliberately does NOT cover the header —
                     // so the header, and the filters that emptied the grid, stay
                     // there to be undone. Opaque, so no stale rows show behind it.
                     .overlay(alignment: .top) {
                         if state == .noRows {
-                            Text("No rows match the current filters.")
+                            Text(
+                                emptyGridText(
+                                    filtered: !model.table.qspec.filters.isEmpty,
+                                    sqlMode: model.table.sqlMode))
                                 .foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 .background(.background)
