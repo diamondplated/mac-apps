@@ -5,9 +5,10 @@ binaries as the direct build. This page says what differs, how to build the
 package, what has not been proven yet, and what only the account holder can do.
 
 **Status:** the sandbox code paths and the packaging script exist and are covered
-by unit tests. No sandboxed copy has been run, the packaging script has never run
-on a Mac, and nothing has been uploaded. Treat the checklist under "Prove before
-the first upload" as open until someone has run it.
+by unit tests. On 2026-12-15 the packaging script ran on a Mac and a sandboxed copy,
+signed with an Apple Development identity and no profile, was run by hand: items 1 to
+10 below were tried and the results are recorded there. Items 11 and 12 need the
+account holder. Nothing has been uploaded.
 
 ## What differs from the direct build
 
@@ -96,35 +97,56 @@ every build.
 
 ## Prove before the first upload
 
-None of these has been run. Each one is a behaviour the sandbox can change:
+Run on 2026-12-15 on a Mac with one Apple Development identity and no Apple
+Distribution identity, no Mac Installer Distribution identity and no Mac provisioning
+profile. The store copy was signed with the development identity and no team
+identifier or profile (the sandbox entitlements need neither), from the same
+`dist/Sift.app` as the ad-hoc build, and driven through the real window with
+`open`, the menu bar, the open and save panels and a real drag out of Finder.
+Fixtures were a small CSV, a small Parquet file and a folder of two Parquet files.
 
-1. `./build-app-store.sh` runs to the end on a Mac. It has only been
-   syntax-checked.
-2. A file opened from the open panel, from Finder (double click and **Open
-   With**), and by dropping it on the window all load. The drop path is the one
-   to watch: the grant has to arrive with the dropped URL.
-3. A folder of Parquet files opens from the open panel and reads every file.
-4. **Open Recent** reopens a file after quitting and relaunching. The sandbox
-   keeps recent-document grants only for URLs the system recorded; if this
-   fails, recents need security-scoped bookmarks.
-5. Export through the save panel writes CSV, Parquet and JSON to a picked
-   folder, and replaces an existing file when the panel is told to.
-6. A sort or group over a file larger than memory finishes. DuckDB has no
-   `temp_directory` set and may try to spill beside the source file, which the
-   sandbox will refuse.
-7. `read_csv('/some/other/path.csv')` typed in the SQL box fails with a plain
-   permission error and does not crash or hang.
-8. The DuckDB library loads under the hardened runtime with one signing identity
-   across app, extension and library, with no library-validation exception.
-9. Quick Look previews still work for CSV, JSON and Parquet from the store copy.
-10. The Help menu links open in the browser.
-11. The reason codes in `AppStore/PrivacyInfo.xcprivacy` match Apple's current
-    list. They were written from the API use in the source (`UserDefaults`, file
-    timestamps, free disk space) and have not been checked against Apple's
-    documentation or run through an upload.
-12. App Store Connect accepts the package. Unknown until tried: whether it wants
-    the provisioning profiles, and whether a bundle assembled outside Xcode needs
-    further Info.plist keys.
+1. **Proven.** `./build-app.sh` and `./build-app-store.sh` (ad hoc, and again with
+   the development identity through `--from`) ran to the end and every check in the
+   script passed. No keychain prompt appeared.
+2. **Proven**, all four routes, on files the app had no earlier grant for: `open -a`
+   with a file (what Finder's double click and Open With send), the open panel,
+   Open Recent, and a real drag from a Finder window onto the grid. The dropped file
+   was refused by `read_csv` a minute earlier and opened after the drop, so the grant
+   does arrive with the dropped URL.
+3. **Proven** for a folder of two Parquet files opened from the open panel route and
+   from `open -a`: both files were read (the union showed every row of both).
+4. **Proven.** After quitting and relaunching, Open Recent listed the files and the
+   folder, and choosing each one loaded it.
+5. **Proven.** The save panel wrote Parquet, CSV and JSON to a picked folder, and
+   Replace on an existing file rewrote it (its modification time moved).
+6. **Not proven, partly checked.** A sort larger than memory was not run: the Mac's
+   limit is 12.7 GiB and the test would have needed more than that on a shared
+   machine. What was read from the running sandboxed copy:
+   `current_setting('temp_directory')` is `.sift/stage.duckdb.tmp` inside the
+   container, because the engine's database is a file in `.sift/` and DuckDB spills
+   beside it, so a spill has a writable place. Still open until a real spill is run.
+7. **Proven.** `read_csv` of a file the app had no grant for gave
+   `IO Error: Cannot open file ...: Operation not permitted` and the app carried on.
+   It showed as two identical red banners; fixed in this change (one row now).
+   (`read_csv('/etc/hosts')` works, as that file is readable by every sandboxed app.)
+8. **Proven.** The app, the extension and the DuckDB library, all signed with one
+   identity under the hardened runtime and no library-validation exception, started,
+   opened files and ran queries.
+9. **Proven.** Quick Look (`qlmanage -p`) previewed CSV, JSON and Parquet files, and
+   the process that drew them was the store copy's extension. Both editions' extensions
+   are registered at once when both copies sit on a Mac, so check which one answered.
+10. **Proven** for Help > Sift Documentation (the default browser came to the front
+    on the page). Report an Issue goes through the same call and was not clicked.
+11. **Not proven.** The reason codes were compared with the API use in the source:
+    `UserDefaults` (CA92.1), file timestamps on files the person picked and on the
+    app's own staged files (3B52.1, C617.1), and free space read before a write
+    (E174.1) all fit what the code does. Apple's current list was not fetched and
+    nothing was uploaded, so this is a reading, not a check.
+12. **Not proven.** Needs the account holder: App Store Connect and distribution
+    certificates and profiles.
+
+The direct build also started, opened a CSV and a Parquet file and showed the
+notices from Help > Acknowledgements (the file opens in the default text editor).
 
 ## Only the account holder can do
 
