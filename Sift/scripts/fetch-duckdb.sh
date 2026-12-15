@@ -5,8 +5,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION="2.0.0"
-SHA256="14cd63180614cfd961f7959146ecd9087527ff20b67311efdc3fa1c29c18204d"
+VERSION="2.0.1"
+SHA256="9a4be5a2a31ad5bb8c92bf37f18d59b9c10a79b392d7848cabd6eb2e05837449"
 URL="https://github.com/duckdb/duckdb/releases/download/v${VERSION}/duckdb-shared-libs-osx-universal.tar.gz"
 
 # Skip only when the files on disk are the pinned version. Presence alone isn't enough: after a

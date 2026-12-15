@@ -271,6 +271,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             withTitle: "Sift Documentation", action: #selector(openDocumentation), keyEquivalent: "")
         helpMenu.addItem(
             withTitle: "Report an Issue\u{2026}", action: #selector(reportIssue), keyEquivalent: "")
+        // Only in a built bundle: `swift run` has no Resources, and an item that opens nothing
+        // is worse than no item.
+        if acknowledgementsURL != nil {
+            helpMenu.addItem(.separator())
+            helpMenu.addItem(
+                withTitle: "Acknowledgements", action: #selector(showAcknowledgements),
+                keyEquivalent: "")
+        }
         helpItem.submenu = helpMenu
         main.addItem(helpItem)
         NSApp.helpMenu = helpMenu
@@ -302,6 +310,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func reportIssue() {
         NSWorkspace.shared.open(URL(string: "https://github.com/diamondplated/mac-apps/issues")!)
     }
+    /// The licences of DuckDB and everything inside it, copied into the bundle by `build-app.sh`.
+    private var acknowledgementsURL: URL? {
+        Bundle.main.url(forResource: "THIRD_PARTY_NOTICES", withExtension: "txt")
+    }
+    @objc private func showAcknowledgements() {
+        if let acknowledgementsURL { NSWorkspace.shared.open(acknowledgementsURL) }
+    }
     // `badRowsAction` is gone with the title-bar accessory that was its only caller. The way into
     // the bad-rows sheet is the toolbar's row phrase (`RootView.RowSummaryItem`), which calls
     // `presentBadRows()` directly — a dead `@objc` selector kept "in case" is how a menu ends up
@@ -321,10 +336,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// The standard About panel: name, icon and version come from Info.plist, and the credit line
-    /// names the engine.
+    /// names the engine and says where the full credits are.
     @objc private func about() {
         let credits = NSAttributedString(
-            string: "DuckDB \(state?.engine.duckdbVersion ?? "")",
+            string: "Built on DuckDB \(state?.engine.duckdbVersion ?? "")"
+                + (acknowledgementsURL == nil ? "" : "\nFull credits are in Help > Acknowledgements"),
             attributes: [
                 .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor,
             ])

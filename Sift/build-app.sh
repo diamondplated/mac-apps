@@ -102,6 +102,10 @@ echo "==> assembling the bundle"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp "$BIN" "$APP/Contents/MacOS/Sift"
 cp "$DYLIB" "$APP/Contents/Frameworks/"
+# libduckdb carries other people's work, and their licences ask to travel with every copy.
+# Help > Acknowledgements opens this file; the menu item only exists when it is here.
+cp "$HERE/THIRD_PARTY_NOTICES.txt" "$APP/Contents/Resources/"
+cp "$HERE/LICENSE" "$APP/Contents/Resources/LICENSE.txt"
 
 echo "==> re-pointing the engine at the bundled copy"
 # libduckdb's own install name is already @rpath/libduckdb.dylib (MEASURED: `otool -D`), so the
