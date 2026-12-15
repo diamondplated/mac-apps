@@ -318,8 +318,13 @@ Sift is a file explorer, not a warehouse client:
 
 [MIT](LICENSE).
 
-Sift bundles no third-party code at all: the only runtime dependency is DuckDB (MIT), vendored as
-the prebuilt `libduckdb` with a pinned checksum. The `delta` and `excel` DuckDB extensions are
+Sift has one third-party dependency: DuckDB (MIT), vendored as the prebuilt `libduckdb` with a
+pinned checksum. DuckDB carries other people's work inside it, and
+[THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) credits every one with its licence text. The
+app shows the same file under **Help > Acknowledgements**. If Sift helps your research, cite
+DuckDB: Mark Raasveldt and Hannes Muehleisen, [DuckDB](https://github.com/duckdb/duckdb).
+
+The `delta` and `excel` DuckDB extensions are
 downloaded from `extensions.duckdb.org` only after you approve **Download and Open**
 for a file that needs a missing extension. **Cancel** leaves it uninstalled; local file
 contents are not uploaded. Startup only loads installed extensions. CLI opens require
