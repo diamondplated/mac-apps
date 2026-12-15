@@ -66,7 +66,7 @@ final class CaptureSettingsWindowTests: XCTestCase {
         XCTAssertFalse(AppSandbox.isActive(environment: ["HOME": "/Users/someone", "APP_SANDBOX": "1"]))
     }
 
-    func testStoreEditionHasItsOwnIdentifierAndEveryOtherHostIsTheDirectBuild() {
+    @MainActor func testStoreEditionHasItsOwnIdentifierAndEveryOtherHostIsTheDirectBuild() {
         XCTAssertEqual(AppIdentity.bundleIdentifier(of: "dev.blumhardt.screenwren"), "dev.blumhardt.screenwren")
         XCTAssertEqual(AppIdentity.loginItemIdentifier(of: "dev.blumhardt.screenwren"), "dev.blumhardt.screenwren.LoginItem")
         for host in ["io.github.diamondplated.ScreenWren", "com.apple.dt.xctest.tool", "dev.blumhardt.screenwren.LoginItem", nil] {
