@@ -44,6 +44,14 @@ func stagingText(estSeconds: Double) -> String {
     return base + " for about \(duration), longer on a slow or network disk."
 }
 
+/// Whether the free-text error is the same sentence the table's own block-failure row already
+/// shows. A failed SQL run lands in both (the loader records it on the model and the console hands
+/// it to the window), and drawing both put one red strip on screen twice.
+func errorBannerRepeatsPageError(_ banner: String?, pageError: String?) -> Bool {
+    guard let banner, let pageError else { return false }
+    return banner == pageError
+}
+
 /// The §13a truncation sentence: what the sorted view reaches, out of what is there, and the way
 /// out. `Table.sortTruncated` is when to show it.
 ///
@@ -230,7 +238,7 @@ public struct BannerStack: View {
             }
             // The one free-text slot: whatever the last user action threw. Dismissible because
             // nothing else clears it — it is not derived from any state that changes on its own.
-            if let banner = state.banner {
+            if let banner = state.banner, !errorBannerRepeatsPageError(banner, pageError: activePageError) {
                 BannerRow(.error) {
                     Text(banner).textSelection(.enabled)
                     Spacer(minLength: 12)
@@ -241,10 +249,18 @@ public struct BannerStack: View {
         .siftAnimation(value: visibleCount)
     }
 
+    /// The active table's block failure, the sentence its own banner row shows.
+    private var activePageError: String? {
+        guard let table = state.active else { return nil }
+        return state.model(for: table.name)?.pageError
+    }
+
     /// How many rows are showing, so the stack eases as one appears or goes.
     private var visibleCount: Int {
         var count = missingExtensionsBanner(extensionsNeedingWarning(state.currentExtensions)).count
-        if state.banner != nil { count += 1 }
+        if let banner = state.banner, !errorBannerRepeatsPageError(banner, pageError: activePageError) {
+            count += 1
+        }
         if state.notice != nil { count += 1 }
         if let table = state.active {
             count += table.notes.count
@@ -309,7 +325,12 @@ public struct BannerStack: View {
             BannerRow(.error) {
                 Text(failure).textSelection(.enabled)
                 Spacer(minLength: 12)
-                Button("Dismiss") { model.pageError = nil }
+                Button("Dismiss") {
+                    // A failed query reaches the window twice, as this row and as the free-text
+                    // error, and only this row is drawn while they match: dismissing it takes both.
+                    if errorBannerRepeatsPageError(state.banner, pageError: failure) { state.banner = nil }
+                    model.pageError = nil
+                }
             }
         }
     }

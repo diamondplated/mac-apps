@@ -160,6 +160,13 @@ private func digest(_ rep: NSBitmapImageRep) -> UInt64 {
             != filterRemovalLabel(Filter(col: "b", op: .isNull)))
 }
 
+@Test(.engineLifetime) func aFailureTheBlockRowAlreadyShowsIsNotDrawnASecondTime() {
+    #expect(errorBannerRepeatsPageError("IO Error: nope", pageError: "IO Error: nope"))
+    #expect(!errorBannerRepeatsPageError("IO Error: nope", pageError: "IO Error: other"))
+    #expect(!errorBannerRepeatsPageError("IO Error: nope", pageError: nil))
+    #expect(!errorBannerRepeatsPageError(nil, pageError: "IO Error: nope"))
+}
+
 @Test(.engineLifetime) func theTruncationBannerNamesBothCountsAndTheWayOut() {
     #expect(
         sortTruncationText(rows: 40_000_000)
