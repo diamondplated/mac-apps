@@ -129,3 +129,25 @@ extension Character {
         Character(UnicodeScalar(UInt32(code))!)
     }
 }
+
+// MARK: - what the menu bar says and what typing must not do
+
+/// File > Close's title. ⌘W closes the open table while there is one and the window when there
+/// is not, and a menu item that changes what it does has to change what it says.
+public func closeCommandTitle(hasTable: Bool) -> String {
+    hasTable ? "Close Table" : "Close Window"
+}
+
+/// The typing substitutions `AppDelegate` switches off at launch, by their AppKit defaults keys.
+///
+/// Every text view in Sift holds a filter value, a path or SQL, and in all three a curly quote
+/// or a dash the user did not type changes what the text means. Listed here rather than inline
+/// in `SiftApp` so a test can say which ones are covered.
+public let typingSubstitutionDefaults = [
+    "NSAutomaticQuoteSubstitutionEnabled",
+    "NSAutomaticDashSubstitutionEnabled",
+    "NSAutomaticTextReplacementEnabled",
+    "NSAutomaticSpellingCorrectionEnabled",
+    "NSAutomaticCapitalizationEnabled",
+    "NSAutomaticPeriodSubstitutionEnabled",
+]

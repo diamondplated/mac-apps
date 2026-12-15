@@ -22,7 +22,68 @@ import Testing
     #expect(state.banner == nil)
 
     await state.cancelStaging("stage-no-such-job")
-    #expect(state.banner == "That copy had already finished — nothing left to cancel.")
+    // 🔴 On `notice`, not `banner`. Nothing failed — the copy the user wanted gone had finished
+    // first — and `banner` is the row `BannerStack` draws in the error red.
+    #expect(state.notice == "That copy had already finished — nothing left to cancel.")
+    #expect(state.banner == nil, "a cancel that had nothing to cancel was reported as an error")
+}
+
+// MARK: - the two banner slots
+
+/// The slots are told apart, and each one takes the other down. A success shown in the error red
+/// and a failure left standing under the success after it were the same defect seen twice:
+/// one slot, drawn red, cleared by nothing but its own Dismiss button.
+@MainActor
+@Test(.engineLifetime) func aNoticeAndAnErrorAreDifferentSlotsAndEachReplacesTheOther() async throws {
+    let state = AppState(session: try Session(home: tempHome()))
+    #expect(state.banner == nil)
+    #expect(state.notice == nil)
+
+    state.fail("That did not work.")
+    #expect(state.banner == "That did not work.")
+    #expect(state.notice == nil)
+
+    // Something worked and says so: the failure before it is stale.
+    state.announce("Wrote 1.5 MB.")
+    #expect(state.notice == "Wrote 1.5 MB.")
+    #expect(state.banner == nil, "a failure outlived the success that came after it")
+
+    // …and the other way round: an old success must not sit beside a new failure.
+    state.fail("That did not work either.")
+    #expect(state.banner == "That did not work either.")
+    #expect(state.notice == nil)
+
+    // A success with nothing to say (a filter applied, a sort) still takes the error down.
+    state.succeeded()
+    #expect(state.banner == nil)
+}
+
+/// The error is about the last thing the user tried, so their next gesture takes it down — and a
+/// poll in between does not, because nothing the user did has changed.
+@MainActor
+@Test(.engineLifetime) func theNextGestureTakesDownTheSentenceFromTheLastOne() async throws {
+    let dir = tempDir()
+    let state = AppState(session: try Session(home: tempHome()))
+    let missing = dir.appendingPathComponent("not-here.csv").path
+
+    await state.open(paths: [missing])
+    #expect(try #require(state.banner).contains("No such file"))
+
+    await state.refresh()
+    #expect(state.banner != nil, "the poll loop dismissed an error the user had not answered")
+
+    let good = try makeCSV(in: dir, name: "good.csv", rows: 3)
+    await state.open(paths: [good])
+    #expect(state.tables.count == 1)
+    #expect(state.banner == nil, "an open that worked left the last open's failure on screen")
+
+    // 🔴 ONE gesture, two files: the one that worked must not erase the sentence about the one
+    // that did not. This is why the slots are cleared when a gesture begins rather than when an
+    // open succeeds.
+    let second = try makeCSV(in: dir, name: "second.csv", rows: 3)
+    await state.open(paths: [missing, second])
+    #expect(state.tables.count == 2)
+    #expect(try #require(state.banner).contains("No such file"))
 }
 
 @MainActor

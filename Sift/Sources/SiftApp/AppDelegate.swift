@@ -35,6 +35,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - lifecycle
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // 🔴 Before any text view exists. macOS rewrites "straight quotes" into curly ones and
+        // `--` into a dash as you type, in every text view that has not opted out — and every
+        // text view in this app holds a filter value, a path or SQL, where `WHERE name = ’x’` is
+        // a syntax error the user did not type. SwiftUI's `TextEditor` has no switch for it, but
+        // AppKit reads these defaults when it builds one. Set in the app's own domain rather
+        // than registered, because the user's global setting outranks a registered default.
+        for key in typingSubstitutionDefaults {
+            UserDefaults.standard.set(false, forKey: key)
+        }
+
         let state: AppState
         do {
             // Exactly one `Session` for the whole process. Task 2 makes that structural.
@@ -65,6 +75,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.title = "Sift"
         window.minSize = NSSize(width: 760, height: 520)
         window.tabbingMode = .disallowed
+        // 🔴 Restore first, and centre ONLY a window that has never been placed. This used to set
+        // the autosave name and then call `center()` unconditionally a few lines down, which kept
+        // the saved size and threw the saved position away on every launch.
+        let restored = window.setFrameUsingName("SiftMainWindow")
         window.setFrameAutosaveName("SiftMainWindow")
         window.toolbar = NSToolbar(identifier: "SiftToolbar")
         window.toolbarStyle = .unified
@@ -74,7 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         )
 
-        window.center()
+        if !restored { window.center() }
         window.makeKeyAndOrderFront(nil)
         self.window = window
 
@@ -221,6 +235,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             title: "Toggle Inspector", action: #selector(toggleInspectorAction), keyEquivalent: "i")
         inspector.keyEquivalentModifierMask = [.command, .option]
         viewMenu.addItem(inspector)
+        // ⌘G has always worked and was written down nowhere: the key monitor handled it and no
+        // menu named it. The monitor still gets the key first; this is where a person finds it.
+        viewMenu.addItem(.separator())
+        viewMenu.addItem(
+            withTitle: "Go to Row\u{2026}", action: #selector(goToRowAction), keyEquivalent: "g")
         // View > Reload is gone on purpose: it reloaded a `WKWebView` that no longer exists.
         // Re-reading a file from disk is unstage/reopen, which the Source tab already offers.
         viewMenu.addItem(.separator())
@@ -323,7 +342,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // wired to a method nothing reaches.
     @objc private func closeTableAction() {
         guard let state else { return }
+        // ⌘W with nothing open closes the window, which is what the key means everywhere else on
+        // the Mac. It used to be greyed out, so the reflex key did nothing at all.
+        guard state.canExport else {
+            window?.performClose(nil)
+            return
+        }
         Task { await state.closeActive() }
+    }
+    @objc private func goToRowAction() {
+        guard sheetFree else { return }
+        promptForRow()
+    }
+
+    /// Whether the main window is the one taking keys, with nothing attached to it.
+    ///
+    /// 🔴 A SwiftUI `.sheet` or `.alert` is a window attached to this one, and while it is up the
+    /// keys belong to it. The key monitor is app-wide, so without this ⌘3 switched the table
+    /// under an open Export sheet and ⌘G raised a second modal on top of the first.
+    private var sheetFree: Bool {
+        guard let window else { return false }
+        return window.isKeyWindow && window.attachedSheet == nil
     }
 
     /// A recent item opens by the same path as a Dock drop: `note` first, so choosing it moves it
@@ -424,7 +463,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Returns whether the keystroke was consumed. Everything it decides is in `KeyNav`.
     private func handle(_ typed: String, _ modifiers: NSEvent.ModifierFlags) -> Bool {
         guard !termination.isClosing else { return true }
-        guard !prompting, let state, let character = typed.first else { return false }
+        guard !prompting, sheetFree, let state, let character = typed.first else { return false }
         let command = modifiers == .command
 
         if command, let index = tableIndex(forCommandKey: character) {
@@ -455,7 +494,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// ⌘G. An `NSAlert` with a number field, because the web's `prompt()` has no AppKit equivalent
     /// and a sheet would need a view in `SiftUI` that only this one shortcut would ever use.
     private func promptForRow() {
-        guard let scroll = gridScrollView(), let viewport = viewport(of: scroll),
+        guard !prompting, let scroll = gridScrollView(), let viewport = viewport(of: scroll),
             viewport.total > 0
         else { return }
 
@@ -589,9 +628,16 @@ extension AppDelegate: NSMenuItemValidation {
         guard !termination.isClosing else { return false }
         guard let state else { return false }
         switch menuItem.action {
-        // Both act on the open table, which is what `canExport` is.
-        case #selector(exportAction), #selector(closeTableAction):
+        // Acts on the open table, which is what `canExport` is.
+        case #selector(exportAction):
             return state.canExport
+        // Never greyed: with a table open it closes the table, with none it closes the window,
+        // and the title says which.
+        case #selector(closeTableAction):
+            menuItem.title = closeCommandTitle(hasTable: state.canExport)
+            return true
+        case #selector(goToRowAction):
+            return state.canExport && sheetFree
         case #selector(copySnippetAction(_:)):
             return state.canCopySnippet
         case #selector(mergeAction):

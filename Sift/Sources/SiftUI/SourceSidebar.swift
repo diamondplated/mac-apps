@@ -531,14 +531,14 @@ struct SourceRow: View {
             do {
                 if on {
                     try await state.session.stageNow(table.name, force: true)
-                    state.banner = "Staging \(table.name)…"
+                    state.announce("Staging \(table.name)…")
                 } else {
                     _ = try await state.session.unstage(table.name)
                     await state.refresh()
-                    state.banner = "\(table.name): now reading from source"
+                    state.announce("\(table.name): now reading from source")
                 }
             } catch {
-                state.banner = error.localizedDescription
+                state.fail(error.localizedDescription)
             }
         }
     }
@@ -594,7 +594,7 @@ private struct SourceDrop: ViewModifier {
                         // A drop that visibly lands and then does nothing is the silent failure
                         // this app exists to be the opposite of. `.fileURL` is what was asked for,
                         // so an empty result is a promise the drag broke, not a user error.
-                        state.banner = "Nothing in that drop was a file on disk."
+                        state.fail("Nothing in that drop was a file on disk.")
                     } else {
                         await state.open(paths: paths)
                     }
