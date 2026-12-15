@@ -83,6 +83,9 @@ public struct HistogramView: View {
                 .fill(color)
                 .frame(height: max(1, slot.fraction * Self.plotHeight))
                 .help(slot.tooltip)
+                // The same sentence the pointer gets. Without it a bar is a coloured rectangle,
+                // which VoiceOver skips, and the chart reads as its two axis labels and nothing.
+                .accessibilityLabel(slot.tooltip)
         }
     }
 
@@ -290,6 +293,7 @@ public struct HighCardView: View {
                                     height: max(
                                         1, Double(bucket.n) / Double(tallest) * Self.lengthPlotHeight))
                                 .help(Self.lengthTooltip(bucket))
+                                .accessibilityLabel(Self.lengthTooltip(bucket))
                         }
                         .frame(maxWidth: .infinity)
                     }

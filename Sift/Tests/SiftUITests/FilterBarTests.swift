@@ -150,6 +150,16 @@ private func digest(_ rep: NSBitmapImageRep) -> UInt64 {
     #expect(stagingDuration(estSeconds: 100_000) == "over half an hour")
 }
 
+/// A chip's × is one glyph. Its label carries the whole filter so that two chips on the same
+/// column are still two different buttons to someone who cannot see them.
+@Test(.engineLifetime) func removingAFilterIsLabelledWithTheFilterItRemoves() {
+    #expect(filterRemovalLabel(Filter(col: "a", op: .isNull)) == "Remove filter: a is null")
+    #expect(filterRemovalLabel(Filter(col: "a", op: .notNull)) == "Remove filter: a is not null")
+    #expect(
+        filterRemovalLabel(Filter(col: "a", op: .isNull))
+            != filterRemovalLabel(Filter(col: "b", op: .isNull)))
+}
+
 @Test(.engineLifetime) func theTruncationBannerNamesBothCountsAndTheWayOut() {
     #expect(
         sortTruncationText(rows: 40_000_000)
@@ -161,11 +171,22 @@ private func digest(_ rep: NSBitmapImageRep) -> UInt64 {
     #expect(missingExtensionsBanner([:]).isEmpty)
     #expect(missingExtensionsBanner(["excel": .loaded, "delta": .loaded]).isEmpty)
 
+    // A file reader: Sift asks before downloading it, when a file that needs it is opened.
     let one = try #require(
         missingExtensionsBanner(["excel": .unavailable("HTTP Error: 404"), "delta": .loaded]).first)
-    #expect(one.message.hasPrefix("DuckDB extension unavailable: excel (HTTP Error: 404)."))
-    #expect(one.message.hasSuffix("Fix with one online run of"))
-    #expect(one.fix == "INSTALL excel")
+    #expect(
+        one == "DuckDB extension unavailable: excel (HTTP Error: 404). Sources that need it will be "
+            + "refused rather than read incorrectly. Open the file again and Sift will offer to "
+            + "download it.")
+
+    // A remote reader, which is the only kind `extensionsNeedingWarning` lets through to the app's
+    // banner: Sift retries the download on every remote open, so the step is to open it again.
+    let remote = try #require(
+        missingExtensionsBanner(["httpfs": .unavailable("IO Error: offline")]).first)
+    #expect(
+        remote == "DuckDB extension unavailable: httpfs (IO Error: offline). Sources that need it "
+            + "will be refused rather than read incorrectly. Sift retries the download whenever "
+            + "you open a remote source, so check your connection and open it again.")
 
     // 🔴 Five keys, so an unsorted `Dictionary` has one chance in 120 of coming out in this order.
     // Swift seeds its hash per process, so without the `sorted()` the same two extensions name
@@ -176,10 +197,32 @@ private func digest(_ rep: NSBitmapImageRep) -> UInt64 {
              "aws": .unavailable("a"), "spatial": .unavailable("s")]
         ).first)
     #expect(
-        many.message.hasPrefix(
+        many.hasPrefix(
             "DuckDB extensions unavailable: aws (a), delta (d), excel (e), httpfs (h), spatial (s)."))
-    #expect(many.message.contains("refused rather than read incorrectly"))
-    #expect(many.fix == "INSTALL aws; INSTALL delta; INSTALL excel; INSTALL httpfs; INSTALL spatial")
+    #expect(many.contains("Sources that need them will be refused rather than read incorrectly."))
+    // Both kinds missing: both steps, the remote one first, and "them" counts the file readers only.
+    #expect(
+        many.hasSuffix(
+            "Sift retries the download whenever you open a remote source, so check your connection "
+                + "and open it again. Open the file again and Sift will offer to download them."))
+}
+
+/// 🔴 **The banner used to hand over a command there was nowhere to run.** It ended "Fix with one
+/// online run of" and drew `INSTALL httpfs` beside it in a keycap. `INSTALL` is on the SQL box's
+/// refused list (`SiftCore/Guard.swift`), so pasting it into the only SQL surface Sift has produced
+/// a second error. Every row is checked, including the two kinds of unavailable at once.
+@Test(.engineLifetime) func noExtensionBannerTellsAnyoneToRunACommandTheSQLBoxRefuses() {
+    let rows = missingExtensionsBanner(
+        ["excel": .unavailable("e"), "delta": .unavailable("d"), "httpfs": .unavailable("h"),
+         "azure": .unavailable("a"), "zz;drop": .rejectedName])
+    #expect(rows.count == 2)
+    for row in rows {
+        #expect(!row.contains("INSTALL"), "\(row)")
+        #expect(!row.contains("LOAD "), "\(row)")
+    }
+    #expect(missingExtensionAdvice(["azure"]).hasPrefix("Sift retries the download whenever"))
+    #expect(missingExtensionAdvice(["delta"]) == "Open the file again and Sift will offer to download it.")
+    #expect(missingExtensionAdvice([]).isEmpty)
 }
 
 /// 🔴 **The reason `ExtensionState` exists, said in the one place a human reads it.** A name the
@@ -189,19 +232,20 @@ private func digest(_ rep: NSBitmapImageRep) -> UInt64 {
 /// to paste, and a sentence rendered in a keycap reads as a command to run.
 @Test(.engineLifetime) func aRejectedExtensionNameSaysSiftBugRatherThanRunInstall() throws {
     let bug = try #require(missingExtensionsBanner(["httpfs; ATTACH 'evil.db'": .rejectedName]).first)
-    #expect(bug.message.hasPrefix("Sift bug — report it:"))
-    #expect(bug.message.contains("httpfs; ATTACH 'evil.db'"))
-    #expect(bug.fix == nil, "a rejected name must not offer an INSTALL")
-    #expect(!bug.message.contains("INSTALL"))
+    #expect(bug.hasPrefix("Sift bug — report it:"))
+    #expect(bug.contains("httpfs; ATTACH 'evil.db'"))
+    #expect(bug.hasSuffix("Nothing you install will fix this."), "a rejected name must not offer a download")
+    #expect(!bug.contains("INSTALL"))
+    #expect(!bug.contains("Sift retries"), "the bug row borrowed the unavailable row's advice")
 
     // Both at once: two rows, unavailable first (it is the one with an action in it), and neither
     // sentence borrows the other's advice.
     let both = missingExtensionsBanner(["delta": .unavailable("IO Error: nope"), "zz;drop": .rejectedName])
     #expect(both.count == 2)
-    #expect(both[0].message.contains("IO Error: nope"))
-    #expect(both[0].fix == "INSTALL delta")
-    #expect(both[1].message.hasPrefix("Sift bug"))
-    #expect(both[1].fix == nil)
+    #expect(both[0].contains("IO Error: nope"))
+    #expect(both[0].hasSuffix("Open the file again and Sift will offer to download it."))
+    #expect(both[1].hasPrefix("Sift bug"))
+    #expect(!both[1].contains("download"))
 }
 
 // MARK: - the block that threw

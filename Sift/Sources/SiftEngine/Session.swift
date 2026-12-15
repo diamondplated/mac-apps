@@ -1317,14 +1317,14 @@ public actor Session {
         // become false by waiting. "Wait for that copy to finish, then refresh" is the wrong sentence
         // to give someone whose refresh will still be anonymous afterwards.
         //
-        // The fix it names is real as of T12: the sidebar's path box takes a whole URL, query
+        // The fix it names is real as of T12: File → Open Location… takes a whole URL, query
         // included, and `Session.openPath` → `classifyRemote` → `wireURL` is the choke point that
         // keeps the signature in memory on the way through.
         guard !ref.signed else {
             throw SessionError(
                 "\(name) was opened from a signed URL and Sift never saved the signature, so a "
                     + "refresh would reach the server as an anonymous request \u{2014} paste the "
-                    + "whole URL into Sift's path box again to re-open it."
+                    + "whole URL into File \u{2192} Open Location\u{2026} again to re-open it."
             )
         }
         guard let url = classifyRemote(ref.url) else {

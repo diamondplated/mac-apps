@@ -73,6 +73,8 @@ private func workbookFixture() -> String {
     #expect(openableFormatsLine(.appStore) == "CSV, Parquet, JSON, or a folder")
     #expect(openPanelMessage(.direct) == "Pick files, a folder of parquet, or a Delta table")
     #expect(openPanelMessage(.appStore) == "Pick files, or a folder of parquet")
+    #expect(exportToolbarHelp(.direct) == "Write the open table out as CSV, Parquet, JSON or XLSX")
+    #expect(exportToolbarHelp(.appStore) == "Write the open table out as CSV, Parquet or JSON")
 }
 
 // MARK: - export through the save panel

@@ -715,6 +715,14 @@ public func openableFormatsLine(_ distribution: Distribution) -> String {
         : "CSV, Parquet, JSON, or a folder"
 }
 
+/// The Export button's tooltip, for this copy of Sift. Same rule: the store edition cannot write
+/// a workbook (`availableExportFormats`), so its tooltip does not offer one.
+public func exportToolbarHelp(_ distribution: Distribution) -> String {
+    distribution.downloadsExtensions
+        ? "Write the open table out as CSV, Parquet, JSON or XLSX"
+        : "Write the open table out as CSV, Parquet or JSON"
+}
+
 /// The open panel's one line of guidance, for this copy of Sift. Same rule as above.
 public func openPanelMessage(_ distribution: Distribution) -> String {
     distribution.downloadsExtensions
