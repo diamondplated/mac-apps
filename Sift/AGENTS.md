@@ -143,7 +143,7 @@ copies need explicit review, and removed sites must be removed from the baseline
 
 ## DuckDB facts this code depends on (re-verify before bumping the pin)
 
-The current library pin is **2.0.0**. `Database.openingSettings` preserves 1.5.6 storage
+The current library pin is **2.0.1**. `Database.openingSettings` preserves 1.5.6 storage
 compatibility and bounds the new async I/O pool at four workers; SQL worker defaults stay intact. The observations below were first measured on
 1.5.5; `DuckDB155FactsTests.swift` keeps that historical name while enforcing them
 against the current library. `linkedLibraryIsThePinnedDuckDBVersion` checks the loaded pin.
