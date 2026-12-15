@@ -12,7 +12,8 @@ open until someone has run it on a Mac.
 ## What differs from the direct build
 
 There is one binary. It asks at run time whether it is sandboxed (the system sets
-`APP_SANDBOX_CONTAINER_ID` in every sandboxed process) and changes four things:
+`APP_SANDBOX_CONTAINER_ID` in every sandboxed process) and behaves differently in
+three places. The packaging script changes the bundle in two more:
 
 | Area | Direct build | Sandboxed copy |
 | --- | --- | --- |
@@ -20,11 +21,20 @@ There is one binary. It asks at run time whether it is sandboxed (the system set
 | Mac Tools bridge | `--mac-tools-settings`, distributed notifications | Refused and not observed |
 | **Quit & Reopen ScreenWren** | Login helper waits, then reopens the app | The system opens a new instance, then this one quits |
 | Info.plist | `MacToolsSettingsProtocolVersion` = 1 | Key removed by the packaging script |
+| Bundle identifier | `io.github.diamondplated.ScreenWren` | `dev.blumhardt.screenwren`, written by the packaging script |
 
 The settings window writes through `MacToolsSettingsBridge.write`, the same
 validated path Mac Tools uses, so both editions keep one set of preference keys
 and one set of rules. Shortcuts and launch at login stay in
 **Permissions & Shortcuts…** in both.
+
+The store edition has its own bundle identifier, and its login helper is that
+identifier plus `.LoginItem`. It therefore has its own preferences, its own
+Screen Recording grant and its own login item, and nothing carries over from a
+direct build on the same Mac. The identifier lives in two places that must agree:
+`AppIdentity.storeBundleIdentifier` and `STORE_IDENTIFIER` in
+`build-app-store.sh`, which refuses to package when they differ. It cannot change
+after the first upload.
 
 Entitlements are in `AppStore/`:
 
@@ -60,13 +70,13 @@ identifiers the team adds to the signature are restricted, and macOS refuses to
 start a copy that carries them without a matching profile.
 
 `verify.sh` runs the ad-hoc variant into scratch space and checks the signature,
-the sandbox entitlement on both bundles, the category, and that the Mac Tools key
-is gone. It never starts the sandboxed copy.
+the sandbox entitlement and store identifier on both bundles, the category, and
+that the Mac Tools key is gone. It never starts the sandboxed copy.
 
 ### Do not run an ad-hoc sandboxed copy
 
 The first launch of a sandboxed app creates
-`~/Library/Containers/io.github.diamondplated.ScreenWren`, owned by the signature
+`~/Library/Containers/dev.blumhardt.screenwren`, owned by the signature
 that launched it. An ad-hoc signature changes with every build, so later builds
 can be refused access to that container or raise a prompt. Test the sandbox with
 a stable identity (an Apple Development identity is enough) and the same team
@@ -97,7 +107,8 @@ None of these has been run. Each one is a behaviour the sandbox can change:
 ## Only the account holder can do
 
 - Create the Apple Distribution and Mac Installer Distribution certificates.
-- Register both bundle identifiers and create their Mac App Store profiles.
+- Register `dev.blumhardt.screenwren` and `dev.blumhardt.screenwren.LoginItem`
+  and create their Mac App Store profiles.
 - Create the app record, pick the category and price, set the age rating, and
   answer the privacy and export-compliance questions. `PRIVACY.md` is the source
   for the privacy policy page the listing must link to.
@@ -105,13 +116,12 @@ None of these has been run. Each one is a behaviour the sandbox can change:
 
 ## Decisions still open
 
-- **Bundle identifier.** The store copy uses the direct build's identifier and
-  installs to the same place, so one Mac can hold only one of them. Mac Tools
-  reads a copy without the settings key as an older ScreenWren that needs an
-  update, and updating from Mac Tools would replace the store copy with the
-  direct build. A separate identifier for the store edition would let them
-  coexist, at the cost of separate preferences and a second Screen Recording
-  grant. Settle this before the first upload: the identifier cannot change after.
+- **Install location.** Both editions are named `ScreenWren.app`, so they cannot
+  sit in the same folder. With the store copy in `/Applications`, Mac Tools finds
+  an app with a different identifier at the path it manages, reports that its
+  identity does not match, and changes nothing. To run both on one Mac, Mac Tools
+  has to install its copy for the current user only, or learn to step around the
+  store copy. Neither is done here.
 - **Category.** `Info.plist` says Utilities. It must match the listing.
 - **Version.** The store would show the current pre-1.0 version as it is.
 - **macOS 26 only.** The listing will say so.

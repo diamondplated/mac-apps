@@ -11,8 +11,9 @@ is currently pre-1.0, so minor versions may include incompatible behavior change
 ### Added
 
 - A Mac App Store edition can be packaged with `build-app-store.sh`: the same
-  binaries, signed with the App Sandbox. It has not been run in the sandbox or
-  submitted yet; `docs/APP_STORE.md` lists what is left.
+  binaries, signed with the App Sandbox under their own bundle identifier,
+  `dev.blumhardt.screenwren`. It has not been run in the sandbox or submitted
+  yet; `docs/APP_STORE.md` lists what is left.
 - A sandboxed copy opens its own **Settings…** window for what happens after a
   capture, the fixed selection size, the aspect ratio and saved sizes, because it
   cannot be managed from Mac Tools. Copies outside the sandbox are unchanged.

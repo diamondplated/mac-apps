@@ -75,7 +75,7 @@ or `~/Applications`, and with neither present it shows an alert.
 
 A sandboxed copy (the Mac App Store edition, see [APP_STORE.md](APP_STORE.md))
 cannot be managed this way: the sandbox refuses the helper process and drops the
-notification's `userInfo`. That copy ships without
+notification's `userInfo`. That copy ships under its own bundle identifier and without
 `MacToolsSettingsProtocolVersion`, refuses `--mac-tools-settings`, posts and
 observes no distributed notifications, and **Settings…** opens its own window.
 The window sends the same JSON patches through the same bridge, so validation and
