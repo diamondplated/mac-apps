@@ -10,7 +10,7 @@
 <p align="center">
   <a href="https://github.com/diamondplated/mac-apps/actions/workflows/sift.yml"><img src="https://github.com/diamondplated/mac-apps/actions/workflows/sift.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/platform-macOS%2014%2B-lightgrey.svg" alt="macOS 14+">
-  <img src="https://img.shields.io/badge/DuckDB-2.0.0-yellow.svg" alt="DuckDB 2.0.0">
+  <img src="https://img.shields.io/badge/DuckDB-2.0.1-yellow.svg" alt="DuckDB 2.0.1">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
@@ -174,6 +174,8 @@ tool holding on to", with sizes, last-used times, and a purge button.
 sift/
   build-app.sh          builds Sift.app and its Quick Look extension (icon drawn with the Cocoa that ships in macOS)
   QuickLookExtension/   the extension's Info.plist and sandbox entitlements
+  build-app-store.sh    re-signs that build as the sandboxed Mac App Store edition (docs/APP_STORE.md)
+  AppStore/             the store edition's entitlements and privacy manifest
   scripts/fetch-duckdb.sh   downloads + checksum-verifies the pinned libduckdb
   Sources/
     CDuckDB/            the module map over duckdb.h
@@ -260,7 +262,7 @@ neither. Sift says so in a note rather than silently costing you the range reads
 </details>
 
 <details>
-<summary><strong>DuckDB specifics first measured on 1.5.5 (current pin: 2.0.0)</strong></summary><br>
+<summary><strong>DuckDB specifics first measured on 1.5.5 (current pin: 2.0.1)</strong></summary><br>
 
 Verified by probe, pinned executable in `Tests/DuckDBKitTests/DuckDB155FactsTests.swift`; re-run
 before bumping the pin.
@@ -318,8 +320,13 @@ Sift is a file explorer, not a warehouse client:
 
 [MIT](LICENSE).
 
-Sift bundles no third-party code at all: the only runtime dependency is DuckDB (MIT), vendored as
-the prebuilt `libduckdb` with a pinned checksum. The `delta` and `excel` DuckDB extensions are
+Sift has one third-party dependency: DuckDB (MIT), vendored as the prebuilt `libduckdb` with a
+pinned checksum. DuckDB carries other people's work inside it, and
+[THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) credits every one with its licence text. The
+app shows the same file under **Help > Acknowledgements**. If Sift helps your research, cite
+DuckDB: Mark Raasveldt and Hannes Muehleisen, [DuckDB](https://github.com/duckdb/duckdb).
+
+The `delta` and `excel` DuckDB extensions are
 downloaded from `extensions.duckdb.org` only after you approve **Download and Open**
 for a file that needs a missing extension. **Cancel** leaves it uninstalled; local file
 contents are not uploaded. Startup only loads installed extensions. CLI opens require

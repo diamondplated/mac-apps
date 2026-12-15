@@ -35,6 +35,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - lifecycle
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // 🔴 Before any text view exists. macOS rewrites "straight quotes" into curly ones and
+        // `--` into a dash as you type, in every text view that has not opted out — and every
+        // text view in this app holds a filter value, a path or SQL, where `WHERE name = ’x’` is
+        // a syntax error the user did not type. SwiftUI's `TextEditor` has no switch for it, but
+        // AppKit reads these defaults when it builds one. Set in the app's own domain rather
+        // than registered, because the user's global setting outranks a registered default.
+        for key in typingSubstitutionDefaults {
+            UserDefaults.standard.set(false, forKey: key)
+        }
+
         let state: AppState
         do {
             // Exactly one `Session` for the whole process. Task 2 makes that structural.
@@ -65,6 +75,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.title = "Sift"
         window.minSize = NSSize(width: 760, height: 520)
         window.tabbingMode = .disallowed
+        // 🔴 Restore first, and centre ONLY a window that has never been placed. This used to set
+        // the autosave name and then call `center()` unconditionally a few lines down, which kept
+        // the saved size and threw the saved position away on every launch.
+        let restored = window.setFrameUsingName("SiftMainWindow")
         window.setFrameAutosaveName("SiftMainWindow")
         window.toolbar = NSToolbar(identifier: "SiftToolbar")
         window.toolbarStyle = .unified
@@ -74,7 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         )
 
-        window.center()
+        if !restored { window.center() }
         window.makeKeyAndOrderFront(nil)
         self.window = window
 
@@ -157,8 +171,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let fileItem = NSMenuItem()
         let fileMenu = NSMenu(title: "File")
         fileMenu.addItem(withTitle: "Open…", action: #selector(showOpenPanel), keyEquivalent: "o")
-        fileMenu.addItem(
-            withTitle: "Open Location…", action: #selector(openLocationAction), keyEquivalent: "l")
+        // Not in the Mac App Store edition: see `AppState.presentOpenLocation`.
+        if Distribution.current.reachesNetwork {
+            fileMenu.addItem(
+                withTitle: "Open Location…", action: #selector(openLocationAction),
+                keyEquivalent: "l")
+        }
         let recents = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
         // 🔴 NOT the `NSRecentDocumentsMenu` identifier the shell used, and that is MEASURED, not a
         // preference. With the identifier set, AppKit adopts the submenu — and then lists nothing:
@@ -221,6 +239,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             title: "Toggle Inspector", action: #selector(toggleInspectorAction), keyEquivalent: "i")
         inspector.keyEquivalentModifierMask = [.command, .option]
         viewMenu.addItem(inspector)
+        // ⌘G has always worked and was written down nowhere: the key monitor handled it and no
+        // menu named it. The monitor still gets the key first; this is where a person finds it.
+        viewMenu.addItem(.separator())
+        viewMenu.addItem(
+            withTitle: "Go to Row\u{2026}", action: #selector(goToRowAction), keyEquivalent: "g")
         // View > Reload is gone on purpose: it reloaded a `WKWebView` that no longer exists.
         // Re-reading a file from disk is unstage/reopen, which the Source tab already offers.
         viewMenu.addItem(.separator())
@@ -245,8 +268,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // `checkRemoteExtension` both refuse a URL with a sentence naming "Data → Connections…" — so
         // until this item existed the engine's own instructions pointed at a place that was not in
         // the product. `validateMenuItem` needs no case for it: it is always available, by design.
-        dataMenu.addItem(
-            withTitle: "Connections…", action: #selector(connectionsAction), keyEquivalent: "")
+        //
+        // Left out of the Mac App Store edition, where the engine's refusal names no such place
+        // (`storeEditionRemoteRefusal`): that copy opens files on this Mac only.
+        if Distribution.current.reachesNetwork {
+            dataMenu.addItem(
+                withTitle: "Connections…", action: #selector(connectionsAction), keyEquivalent: "")
+        }
         dataItem.submenu = dataMenu
         main.addItem(dataItem)
 
@@ -271,6 +299,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             withTitle: "Sift Documentation", action: #selector(openDocumentation), keyEquivalent: "")
         helpMenu.addItem(
             withTitle: "Report an Issue\u{2026}", action: #selector(reportIssue), keyEquivalent: "")
+        // Only in a built bundle: `swift run` has no Resources, and an item that opens nothing
+        // is worse than no item.
+        if acknowledgementsURL != nil {
+            helpMenu.addItem(.separator())
+            helpMenu.addItem(
+                withTitle: "Acknowledgements", action: #selector(showAcknowledgements),
+                keyEquivalent: "")
+        }
         helpItem.submenu = helpMenu
         main.addItem(helpItem)
         NSApp.helpMenu = helpMenu
@@ -302,13 +338,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func reportIssue() {
         NSWorkspace.shared.open(URL(string: "https://github.com/diamondplated/mac-apps/issues")!)
     }
+    /// The licences of DuckDB and everything inside it, copied into the bundle by `build-app.sh`.
+    private var acknowledgementsURL: URL? {
+        Bundle.main.url(forResource: "THIRD_PARTY_NOTICES", withExtension: "txt")
+    }
+    @objc private func showAcknowledgements() {
+        if let acknowledgementsURL { NSWorkspace.shared.open(acknowledgementsURL) }
+    }
     // `badRowsAction` is gone with the title-bar accessory that was its only caller. The way into
     // the bad-rows sheet is the toolbar's row phrase (`RootView.RowSummaryItem`), which calls
     // `presentBadRows()` directly — a dead `@objc` selector kept "in case" is how a menu ends up
     // wired to a method nothing reaches.
     @objc private func closeTableAction() {
         guard let state else { return }
+        // ⌘W with nothing open closes the window, which is what the key means everywhere else on
+        // the Mac. It used to be greyed out, so the reflex key did nothing at all.
+        guard state.canExport else {
+            window?.performClose(nil)
+            return
+        }
         Task { await state.closeActive() }
+    }
+    @objc private func goToRowAction() {
+        guard sheetFree else { return }
+        promptForRow()
+    }
+
+    /// Whether the main window is the one taking keys, with nothing attached to it.
+    ///
+    /// 🔴 A SwiftUI `.sheet` or `.alert` is a window attached to this one, and while it is up the
+    /// keys belong to it. The key monitor is app-wide, so without this ⌘3 switched the table
+    /// under an open Export sheet and ⌘G raised a second modal on top of the first.
+    private var sheetFree: Bool {
+        guard let window else { return false }
+        return window.isKeyWindow && window.attachedSheet == nil
     }
 
     /// A recent item opens by the same path as a Dock drop: `note` first, so choosing it moves it
@@ -316,15 +379,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openRecent(_ sender: NSMenuItem) {
         guard !termination.isClosing else { return }
         guard let state, let url = sender.representedObject as? URL else { return }
+        // In the sandboxed Mac App Store edition the recents list hands back security-scoped URLs,
+        // and the file behind one cannot be read until access is started. Outside the sandbox the
+        // call answers false and changes nothing, so it is made in both editions rather than
+        // branched on. Never balanced with a stop on purpose: the engine keeps reading the file for
+        // as long as its table is open, which this method cannot see the end of.
+        _ = url.startAccessingSecurityScopedResource()
         note([url])
         Task { await state.open(paths: [url.path]) }
     }
 
     /// The standard About panel: name, icon and version come from Info.plist, and the credit line
-    /// names the engine.
+    /// names the engine and says where the full credits are.
     @objc private func about() {
         let credits = NSAttributedString(
-            string: "DuckDB \(state?.engine.duckdbVersion ?? "")",
+            string: "Built on DuckDB \(state?.engine.duckdbVersion ?? "")"
+                + (acknowledgementsURL == nil ? "" : "\nFull credits are in Help > Acknowledgements"),
             attributes: [
                 .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor,
             ])
@@ -340,7 +410,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // table, so the panel has to allow picking one.
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
-        panel.message = "Pick files, a folder of parquet, or a Delta table"
+        panel.message = openPanelMessage(Distribution.current)
         guard panel.runModal() == .OK, !termination.isClosing else { return }
         note(panel.urls)
         let paths = panel.urls.map(\.path)
@@ -408,7 +478,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Returns whether the keystroke was consumed. Everything it decides is in `KeyNav`.
     private func handle(_ typed: String, _ modifiers: NSEvent.ModifierFlags) -> Bool {
         guard !termination.isClosing else { return true }
-        guard !prompting, let state, let character = typed.first else { return false }
+        guard !prompting, sheetFree, let state, let character = typed.first else { return false }
         let command = modifiers == .command
 
         if command, let index = tableIndex(forCommandKey: character) {
@@ -439,7 +509,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// ⌘G. An `NSAlert` with a number field, because the web's `prompt()` has no AppKit equivalent
     /// and a sheet would need a view in `SiftUI` that only this one shortcut would ever use.
     private func promptForRow() {
-        guard let scroll = gridScrollView(), let viewport = viewport(of: scroll),
+        guard !prompting, let scroll = gridScrollView(), let viewport = viewport(of: scroll),
             viewport.total > 0
         else { return }
 
@@ -573,9 +643,16 @@ extension AppDelegate: NSMenuItemValidation {
         guard !termination.isClosing else { return false }
         guard let state else { return false }
         switch menuItem.action {
-        // Both act on the open table, which is what `canExport` is.
-        case #selector(exportAction), #selector(closeTableAction):
+        // Acts on the open table, which is what `canExport` is.
+        case #selector(exportAction):
             return state.canExport
+        // Never greyed: with a table open it closes the table, with none it closes the window,
+        // and the title says which.
+        case #selector(closeTableAction):
+            menuItem.title = closeCommandTitle(hasTable: state.canExport)
+            return true
+        case #selector(goToRowAction):
+            return state.canExport && sheetFree
         case #selector(copySnippetAction(_:)):
             return state.canCopySnippet
         case #selector(mergeAction):

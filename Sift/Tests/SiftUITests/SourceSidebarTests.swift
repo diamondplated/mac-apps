@@ -301,6 +301,33 @@ private func remoteRef(
     #expect(NSImage(systemSymbolName: "sift.not.a.symbol", accessibilityDescription: nil) == nil)
 }
 
+/// The fix has to name something the reader can find. It said "the path box" for as long as the
+/// sidebar had one; the field moved into File → Open Location… and the sentence went on pointing
+/// at a name nothing on screen carried.
+@Test(.engineLifetime) func theSignedRefusalNamesAPlaceThatExists() throws {
+    let url = "https://acct.blob.core.windows.net/c/sales.csv"
+    let signed = fixture(name: "sales", path: url, remote: remoteRef(url, signed: true))
+    let text = try #require(signedReopenRefusal(signed))
+    #expect(
+        text.hasSuffix("paste the whole URL into File \u{2192} Open Location\u{2026} again."),
+        "\(text)")
+    #expect(!text.contains("path box"), "\(text)")
+}
+
+/// The row's three buttons are bare glyphs, so these sentences are all VoiceOver has. Each names
+/// its table: a sidebar of eight rows is otherwise eight buttons called "Close".
+@Test(.engineLifetime) func everyRowButtonSaysWhatItDoesAndToWhichTable() {
+    #expect(sourceRowButtonLabel(.export, table: "orders") == "Export orders")
+    #expect(sourceRowButtonLabel(.refresh, table: "orders") == "Check orders for new data")
+    #expect(sourceRowButtonLabel(.close(armed: false), table: "orders") == "Close orders")
+    // Armed, the next press closes. The red glyph says so to the eye and this says so to the ear.
+    #expect(
+        sourceRowButtonLabel(.close(armed: true), table: "orders")
+            == "Close orders, press again to confirm")
+    let all: [SourceRowButton] = [.export, .refresh, .close(armed: false), .close(armed: true)]
+    #expect(Set(all.map { sourceRowButtonLabel($0, table: "t") }).count == all.count)
+}
+
 /// Which rows offer the other sheets of their workbook, and — the part that matters — what decides
 /// it. `spec.sheets` was read off the real OOXML by the engine; `NSString.pathExtension` was not.
 @Test(.engineLifetime) func onlyAMultiSheetWorkbookOffersItsOtherSheets() {

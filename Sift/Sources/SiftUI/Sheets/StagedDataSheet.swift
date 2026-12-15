@@ -92,6 +92,12 @@ public func stagedTimestamp(_ date: Date) -> String {
     return "\(pad(c.year, 4))-\(pad(c.month, 2))-\(pad(c.day, 2)) \(pad(c.hour, 2)):\(pad(c.minute, 2))"
 }
 
+/// What the "clear everything" confirmation says. Both halves are the engine's own behaviour:
+/// staging only ever copies, and `purgeStagedTables` skips a table that is still open.
+let clearAllStagedWarning =
+    "Sift deletes the copies it made. Your original files are not touched, and a table that is "
+    + "open keeps its copy."
+
 // MARK: - the sheet
 
 /// What Sift is holding on to, and the two buttons that stop it.
@@ -104,6 +110,9 @@ public struct StagedDataSheet: View {
     @State private var remoteBytes = 0
     @State private var loaded = false
     @State private var error: String?
+    /// Whether the "clear everything" confirmation is up. The one button in this sheet that
+    /// deletes more than the row it sits on, and until now it did so on a single click.
+    @State private var confirmingClearAll = false
 
     public init(session: Session) {
         self.session = session
@@ -113,7 +122,7 @@ public struct StagedDataSheet: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Staged data").font(.siftTitle)
+            Text("Staged Data").font(.siftTitle)
             Text(stagePolicySentence(home: session.siftHome, policy: policy))
                 .font(.siftLabel)
                 .foregroundStyle(.secondary)
@@ -126,7 +135,11 @@ public struct StagedDataSheet: View {
             if !loaded {
                 ProgressView().frame(maxWidth: .infinity)
             } else if entries.isEmpty {
-                Text("Nothing staged.").font(.siftLabel).foregroundStyle(.secondary)
+                // 🔴 Not beside an error. A store that could not be read is not a store with
+                // nothing in it, and the two sentences used to be drawn one above the other.
+                if error == nil {
+                    Text("Nothing staged.").font(.siftLabel).foregroundStyle(.secondary)
+                }
             } else {
                 ScrollView {
                     Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 5) {
@@ -142,8 +155,9 @@ public struct StagedDataSheet: View {
                                 StagedSourceCell(entry: entry)
                                 Text(humanBytes(entry.bytes)).font(.siftLabel)
                                 Text(stagedTimestamp(entry.lastUsed)).font(.siftLabel)
-                                Button("drop") { Task { await purge(tables: [entry.table]) } }
+                                Button("Drop") { Task { await purge(tables: [entry.table]) } }
                                     .controlSize(.small)
+                                    .help("Delete Sift's copy of \(entry.table)")
                             }
                         }
                     }
@@ -167,8 +181,18 @@ public struct StagedDataSheet: View {
             }
 
             HStack {
-                Button("Clear all staged data") { Task { await purge(all: true) } }
+                Button("Clear All Staged Data\u{2026}") { confirmingClearAll = true }
                     .disabled(entries.isEmpty)
+                    .confirmationDialog(
+                        "Clear all staged data?", isPresented: $confirmingClearAll
+                    ) {
+                        Button("Clear All", role: .destructive) {
+                            Task { await purge(all: true) }
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text(clearAllStagedWarning)
+                    }
                 Spacer()
                 // `.cancelAction` — see `BadRowsSheet` for why these two moved off `.defaultAction`.
                 Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)

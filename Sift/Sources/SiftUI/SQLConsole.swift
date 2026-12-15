@@ -39,10 +39,16 @@ public func sqlStatusText(owned: Bool) -> String {
 public struct SQLConsole: View {
     private let model: TableViewModel
     private let onError: (String) -> Void
+    private let onSuccess: (() -> Void)?
 
-    public init(model: TableViewModel, onError: @escaping (String) -> Void) {
+    /// `onSuccess` comes AFTER `onError` and defaults to nil, so a call site that passes the error
+    /// handler as a trailing closure still means what it meant.
+    public init(
+        model: TableViewModel, onError: @escaping (String) -> Void, onSuccess: (() -> Void)? = nil
+    ) {
         self.model = model
         self.onError = onError
+        self.onSuccess = onSuccess
     }
 
     /// Routed through `typeSQL` rather than binding `sqlText` directly: the setter is what claims
@@ -72,10 +78,10 @@ public struct SQLConsole: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 12)
                 Button("Reset to Filters") {
-                    Task { await report { try await model.exitSQLMode() } }
+                    Task { await report(clearsError: true) { try await model.exitSQLMode() } }
                 }
                 Button {
-                    Task { await report { try await model.runSQL() } }
+                    Task { await report(clearsError: true) { try await model.runSQL() } }
                 } label: {
                     // The shortcut is spelled out because it is the only way to run without leaving
                     // the editor, and `.keyboardShortcut` draws nothing itself.
@@ -100,7 +106,16 @@ public struct SQLConsole: View {
     /// Whatever the engine threw, as its own sentence. Not re-worded, not summarised, not
     /// swallowed: `SessionError`/`SQLRejected` are already one clean user-facing sentence each, and
     /// every layer that has tried to improve on them here has made them worse.
-    private func report(_ work: () async throws -> Void) async {
-        do { try await work() } catch { onError(error.localizedDescription) }
+    ///
+    /// `clearsError` is true for the two buttons and false for the mirror in `.task`: a query that
+    /// ran is the user's next attempt going through, so the last attempt's sentence comes down,
+    /// while the mirror runs whenever the console appears and has no business clearing anything.
+    private func report(clearsError: Bool = false, _ work: () async throws -> Void) async {
+        do {
+            try await work()
+            if clearsError { onSuccess?() }
+        } catch {
+            onError(error.localizedDescription)
+        }
     }
 }

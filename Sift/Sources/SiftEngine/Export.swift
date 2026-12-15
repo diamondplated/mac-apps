@@ -79,6 +79,21 @@ public let exportFormats: [ExportFormat] = [
     ExportFormat(key: "xlsx", copyOptions: "(FORMAT xlsx, HEADER true)", ext: "xlsx"),
 ]
 
+/// The formats THIS copy of Sift can write, in the same order.
+///
+/// `xlsx` is the one format that is written by a DuckDB extension rather than by DuckDB itself,
+/// and the store edition can never have that extension (`Distribution`). Offering it there would
+/// be a menu item whose only possible outcome is an error, so the menu is built from this and the
+/// engine's own `export` refuses the key as well, for a caller that did not read the menu.
+public func availableExportFormats(for distribution: Distribution) -> [ExportFormat] {
+    guard !distribution.downloadsExtensions else { return exportFormats }
+    return exportFormats.filter { !extensionBackedExportKeys.contains($0.key) }
+}
+
+/// The export formats a DuckDB extension writes. One entry today; a `Set` so the second one is a
+/// one-word change in one place.
+private let extensionBackedExportKeys: Set<String> = ["xlsx"]
+
 /// Look up a format by key, case-insensitively (Python's `EXPORT_FORMATS.get(fmt.lower(), ...)`).
 ///
 /// `lowercased()` without a `Locale`, deliberately: Swift's is the locale-independent root
@@ -121,6 +136,10 @@ extension Session {
         let t = try table(name)
         guard let output = exportFormat(named: format) else {
             throw SessionError("Unsupported export format '\(format)'.")
+        }
+        // Before anything touches the filesystem, like every other rejection here.
+        guard availableExportFormats(for: distribution).contains(output) else {
+            throw SessionError("This copy of Sift cannot write Excel workbooks. Export as CSV instead.")
         }
 
         let inner: String

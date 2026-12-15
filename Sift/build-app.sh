@@ -102,6 +102,10 @@ echo "==> assembling the bundle"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp "$BIN" "$APP/Contents/MacOS/Sift"
 cp "$DYLIB" "$APP/Contents/Frameworks/"
+# libduckdb carries other people's work, and their licences ask to travel with every copy.
+# Help > Acknowledgements opens this file; the menu item only exists when it is here.
+cp "$HERE/THIRD_PARTY_NOTICES.txt" "$APP/Contents/Resources/"
+cp "$HERE/LICENSE" "$APP/Contents/Resources/LICENSE.txt"
 
 echo "==> re-pointing the engine at the bundled copy"
 # libduckdb's own install name is already @rpath/libduckdb.dylib (MEASURED: `otool -D`), so the
@@ -146,6 +150,8 @@ BUILD="$(tr -d '[:space:]' < "$HERE/BUILD")"
 set_plist CFBundleShortVersionString  string  "$VERSION"
 set_plist CFBundleVersion             string  "$BUILD"
 set_plist LSMinimumSystemVersion      string  "14.0"
+# The Finder files the app under this, and App Store Connect refuses a Mac app without one.
+set_plist LSApplicationCategoryType    string  "public.app-category.developer-tools"
 set_plist NSHumanReadableCopyright    string  "Copyright © 2026 diamondplated"
 set_plist NSHighResolutionCapable     bool    true
 # NSAppTransportSecurity is gone with the WKWebView it existed for. The app talks to no network.

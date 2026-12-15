@@ -283,6 +283,12 @@ struct DistinctList: View {
         .onTapGesture {
             onClick(value, NSEvent.modifierFlags.contains(.command) ? .command : .plain)
         }
+        // The same repair as the inspector's column rows: one element, a button, selected when it
+        // is. The default action is the plain click; Exclude stays reachable through the context
+        // menu, which VoiceOver opens with its own command.
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(value.selected ? [.isButton, .isSelected] : [.isButton])
+        .accessibilityAction(.default) { onClick(value, .plain) }
         // The one divergence from the web's `oncontextmenu`, which excluded on the click itself:
         // SwiftUI has no immediate right-click hook, and the only way to get one is an
         // `NSViewRepresentable` — which `ImageRenderer` refuses to draw, taking the whole panel's

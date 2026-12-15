@@ -427,7 +427,50 @@ private func truncated(_ field: NSTextField) -> Bool {
     #expect(bridge.rows(inBlock: 3).isEmpty)
 }
 
+// MARK: - copy
+
+/// Edit > Copy, which until now the grid did not have: rows selected, ⌘C pressed, nothing on the
+/// clipboard. Driven through a real file so the cells are the engine's and not ones typed here.
+@MainActor
+@Test(.engineLifetime) func copyingRowsGivesTabSeparatedLinesInRowOrder() async throws {
+    let (_, model) = try await openedFixture(rows: 12)
+    let bridge = GridBridge(model: model)
+
+    // `makeCSV`: `i,row<i>,<note>`, and the note is empty, an empty string, then `N/A`.
+    #expect(bridge.copyText(rows: IndexSet(integer: 2)) == "2\trow2\tN/A")
+    // Row order, whatever order the set was built in, and no header line.
+    #expect(bridge.copyText(rows: IndexSet([5, 2])) == "2\trow2\tN/A\n5\trow5\tN/A")
+    // NULL and the empty string both paste as an empty cell.
+    #expect(bridge.copyText(rows: IndexSet(integersIn: 0..<2)) == "0\trow0\t\n1\trow1\t")
+
+    // Nothing selected is nothing to copy…
+    #expect(bridge.copyText(rows: IndexSet()) == nil)
+    // …and so is a row that is not loaded: part of a selection must not pass for all of it.
+    #expect(bridge.copyText(rows: IndexSet([2, 4_000])) == nil)
+}
+
+/// A tab or a line break inside a value would shift every later cell when pasted.
+@Test(.engineLifetime) func aCopiedValueCannotBreakTheRowItIsIn() {
+    #expect(clipboardField(.text("a\tb")) == "a b")
+    #expect(clipboardField(.text("line one\nline two")) == "line one line two")
+    #expect(clipboardField(.text("crlf\r\nnext")) == "crlf next")
+    #expect(clipboardField(.text("plain")) == "plain")
+    #expect(clipboardField(.null) == "")
+    #expect(clipboardField(.int(1_234_567)) == "1234567", "a grouped number pastes as text")
+    #expect(clipboardField(.bool(true)) == "true")
+}
+
 // MARK: - which of the empty states
+
+/// The sentence over a grid with no rows names the reason there are none. It used to blame the
+/// filters every time, including over an empty file with no filter to clear.
+@Test(.engineLifetime) func theEmptyGridSentenceNamesWhyThereAreNoRows() {
+    #expect(emptyGridText(filtered: true, sqlMode: false) == "No rows match the current filters.")
+    #expect(emptyGridText(filtered: false, sqlMode: false) == "This table has no rows.")
+    // SQL mode wins: the filters are frozen there and the query is what returned nothing.
+    #expect(emptyGridText(filtered: false, sqlMode: true) == "The query returned no rows.")
+    #expect(emptyGridText(filtered: true, sqlMode: true) == "The query returned no rows.")
+}
 
 @MainActor
 @Test(.engineLifetime) func theEmptyStatesAreTheOnesTheWebGridChoseBetween() async throws {

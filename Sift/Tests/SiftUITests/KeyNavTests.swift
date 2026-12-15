@@ -211,9 +211,41 @@ import Testing
     // The CSV is open; neither workbook was opened behind the picker's back.
     #expect(state.tables.count == 1)
     #expect(state.modalSheet == .workbook(path: book))
-    // …and the one that could not be shown is said out loud rather than dropped.
-    let banner = try #require(state.banner)
-    #expect(banner.contains("book.xlsx"))
+    // …and the one that could not be shown is said out loud rather than dropped. As a notice:
+    // nothing failed, so it is not the error row's to say.
+    let notice = try #require(state.notice)
+    #expect(notice.contains("book.xlsx"))
+    #expect(state.banner == nil)
+}
+
+/// The sentence counts. It used to end "workbook(s)".
+@Test(.engineLifetime) func theWorkbookNoticeSaysOneOrSeveralAndNeverBoth() {
+    #expect(
+        workbookQueueNotice(first: "book.xlsx", others: 1)
+            == "Opened the sheet picker for book.xlsx. Open the other workbook on its own afterwards.")
+    #expect(
+        workbookQueueNotice(first: "book.xlsx", others: 3)
+            == "Opened the sheet picker for book.xlsx. Open the other 3 workbooks one at a time.")
+    for others in 1...4 {
+        #expect(!workbookQueueNotice(first: "b.xlsx", others: others).contains("(s)"))
+    }
+}
+
+/// ⌘W closes the table while there is one and the window when there is not, and the menu item
+/// says which of the two it is about to do.
+@Test(.engineLifetime) func closeSaysWhatItIsAboutToClose() {
+    #expect(closeCommandTitle(hasTable: true) == "Close Table")
+    #expect(closeCommandTitle(hasTable: false) == "Close Window")
+}
+
+/// The substitutions that change what typed text MEANS are the ones switched off: a curly quote
+/// in a SQL string and a dash where two hyphens were typed are both syntax errors the user did
+/// not write.
+@Test(.engineLifetime) func theTypingSubstitutionsThatBreakSQLAreAllSwitchedOff() {
+    #expect(typingSubstitutionDefaults.contains("NSAutomaticQuoteSubstitutionEnabled"))
+    #expect(typingSubstitutionDefaults.contains("NSAutomaticDashSubstitutionEnabled"))
+    #expect(typingSubstitutionDefaults.contains("NSAutomaticTextReplacementEnabled"))
+    #expect(Set(typingSubstitutionDefaults).count == typingSubstitutionDefaults.count)
 }
 
 // MARK: - the menu actions
