@@ -639,6 +639,25 @@ final class ReadinessWindowController: NSWindowController, NSWindowDelegate {
     }
 
     @objc private func relaunch() {
+        // The sandbox refuses to start the helper as a child process, and ignores launch
+        // arguments, so a sandboxed copy opens a new instance of itself and then quits.
+        // The new instance's shortcuts register once this one is gone.
+        if AppSandbox.isActive() {
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.createsNewApplicationInstance = true
+            NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { [weak self] application, _ in
+                let opened = application != nil
+                Task { @MainActor in
+                    if opened {
+                        NSApp.terminate(nil)
+                    } else {
+                        NSSound.beep()
+                        self?.messageLabel.stringValue = "Quit and reopen ScreenWren to finish permission setup."
+                    }
+                }
+            }
+            return
+        }
         let executable = Bundle.main.bundleURL
             .appendingPathComponent("Contents/Library/LoginItems/ScreenWrenLoginItem.app/Contents/MacOS/ScreenWrenLoginItem")
         guard FileManager.default.isExecutableFile(atPath: executable.path) else {

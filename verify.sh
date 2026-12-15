@@ -11,7 +11,7 @@ esac
 for script in build-app.sh install-app.sh verify.sh DockPeek/build_app.sh ScrollSplit/build-app.sh LinkRoutes/build-app.sh StayLit/build-app.sh MixBar/build-app.sh RightHere/build-app.sh Latent/scripts/build_app.sh Sift/build-app.sh Sift/scripts/fetch-duckdb.sh scripts/release.sh scripts/check-signing.sh; do
     bash -n "$PROJECT_DIR/$script"
 done
-for script in build-app.sh install-app.sh qa.sh; do
+for script in build-app.sh build-app-store.sh install-app.sh qa.sh; do
     sh -n "$PROJECT_DIR/ScreenWren/$script"
 done
 sh -n "$PROJECT_DIR/scripts/verify-login.sh" "$PROJECT_DIR/scripts/install-login-check.sh"
@@ -114,4 +114,19 @@ trap 'exit 143' TERM
 ditto -x -k "$ARCHIVE" "$QA_DIR"
 codesign --verify --deep --strict "$QA_DIR/Mac Tools.app"
 python3 "$PROJECT_DIR/scripts/compare-bundles.py" "$APP" "$QA_DIR/Mac Tools.app"
+# ScreenWren's App Store edition is the same binaries signed again for the sandbox.
+# Check its structure in scratch space only: running an ad-hoc sandboxed copy here
+# would create ScreenWren's container under a throwaway signature.
+"$PROJECT_DIR/ScreenWren/build-app-store.sh" --from "$APP/Contents/Resources/Applications/ScreenWren.app" --output "$QA_DIR/app-store" >/dev/null
+STORE_APP="$QA_DIR/app-store/ScreenWren.app"
+STORE_HELPER="$STORE_APP/Contents/Library/LoginItems/ScreenWrenLoginItem.app"
+codesign --verify --deep --strict "$STORE_APP"
+"$PROJECT_DIR/scripts/check-signing.sh" "$STORE_APP" "$STORE_HELPER"
+require_entitlement "$STORE_APP" com.apple.security.app-sandbox
+require_entitlement "$STORE_HELPER" com.apple.security.app-sandbox
+test "$(plutil -extract LSApplicationCategoryType raw "$STORE_APP/Contents/Info.plist")" = public.app-category.utilities
+if plutil -extract MacToolsSettingsProtocolVersion raw "$STORE_APP/Contents/Info.plist" >/dev/null 2>&1; then
+    echo "ScreenWren's App Store copy still asks Mac Tools to manage it." >&2
+    exit 1
+fi
 echo "Mac Tools verification passed."

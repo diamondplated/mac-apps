@@ -68,7 +68,15 @@ app synchronizes preferences, re-registers shortcuts when changed, refreshes its
 menu/status, and closes a cached Permissions & Shortcuts window so its next opening
 is fresh. Editors and captures remain intact.
 
-ScreenWren has no settings window of its own. **Settings…** opens
-`mactools://app/screenWren`; when no handler opens that link (a manager that
-predates it), ScreenWren launches Mac Tools from `/Applications` or
-`~/Applications`, and with neither present it shows an alert.
+Outside the App Sandbox, ScreenWren has no settings window of its own.
+**Settings…** opens `mactools://app/screenWren`; when no handler opens that link
+(a manager that predates it), ScreenWren launches Mac Tools from `/Applications`
+or `~/Applications`, and with neither present it shows an alert.
+
+A sandboxed copy (the Mac App Store edition, see [APP_STORE.md](APP_STORE.md))
+cannot be managed this way: the sandbox refuses the helper process and drops the
+notification's `userInfo`. That copy ships without
+`MacToolsSettingsProtocolVersion`, refuses `--mac-tools-settings`, posts and
+observes no distributed notifications, and **Settings…** opens its own window.
+The window sends the same JSON patches through the same bridge, so validation and
+preference keys are identical in both editions.
