@@ -60,7 +60,8 @@ public struct RootView: View {
                         onSuccess: { state.succeeded() })
                 } else {
                     BannerStack(state: state)
-                    NothingOpenYet(onOpen: onOpen)
+                    NothingOpenYet(
+                        formats: openableFormatsLine(state.session.distribution), onOpen: onOpen)
                 }
             }
             .overlay(alignment: .bottom) {
@@ -379,6 +380,7 @@ private let gridHeaderInset: CGFloat = 40
 
 /// The no-file-open state: the app icon, a name, one line, and the Open button.
 private struct NothingOpenYet: View {
+    let formats: String
     let onOpen: () -> Void
 
     var body: some View {
@@ -395,7 +397,7 @@ private struct NothingOpenYet: View {
                 .controlSize(.large)
                 .buttonStyle(.borderedProminent)
                 .padding(.top, 6)
-            Text("CSV, Parquet, JSON, Excel, Delta, or a folder")
+            Text(formats)
                 .font(.siftCaption)
                 .foregroundStyle(.tertiary)
         }

@@ -150,6 +150,8 @@ BUILD="$(tr -d '[:space:]' < "$HERE/BUILD")"
 set_plist CFBundleShortVersionString  string  "$VERSION"
 set_plist CFBundleVersion             string  "$BUILD"
 set_plist LSMinimumSystemVersion      string  "14.0"
+# The Finder files the app under this, and App Store Connect refuses a Mac app without one.
+set_plist LSApplicationCategoryType    string  "public.app-category.developer-tools"
 set_plist NSHumanReadableCopyright    string  "Copyright © 2026 diamondplated"
 set_plist NSHighResolutionCapable     bool    true
 # NSAppTransportSecurity is gone with the WKWebView it existed for. The app talks to no network.

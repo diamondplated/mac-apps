@@ -436,11 +436,28 @@ public final class AppState {
     /// saved-connection list are about the app rather than about anything open, so there is no state
     /// in which this screen has nothing to say — and the one it has most to say in (remote off,
     /// nothing saved) is exactly the state a guard would refuse to open it in.
-    public func presentConnections() { modalSheet = .connections }
+    public func presentConnections() {
+        guard offersRemoteSources else { return }
+        modalSheet = .connections
+    }
+
+    /// Whether this copy of Sift has anything remote to offer: the Connections screen, its sidebar
+    /// button, and File > Open Location…. False in the Mac App Store edition, which opens files on
+    /// this Mac only (`Distribution`). The menu bar and the sidebar both read this one answer, so
+    /// neither can show a way in that the other has taken away.
+    public var offersRemoteSources: Bool { session.distribution.reachesNetwork }
 
     /// File > Open Location…. Like Connections it is about the app, not about an open table, so it
     /// has no guard.
-    public func presentOpenLocation() { modalSheet = .openLocation }
+    ///
+    /// Not offered in the store edition, for two reasons that each suffice: a URL typed there is
+    /// refused, and a PATH typed there is one the sandbox never granted, so the read fails with a
+    /// permission error for a file that plainly exists. Files come in through the open panel, a
+    /// drop, or Finder, each of which carries the grant with it.
+    public func presentOpenLocation() {
+        guard offersRemoteSources else { return }
+        modalSheet = .openLocation
+    }
 
     // MARK: - copy as code
 
@@ -571,7 +588,14 @@ public final class AppState {
         beginAction()
         var workbooks: [String] = []
         for path in paths {
-            if needsSheetPicker(path) { workbooks.append(path) } else { await open(path: path) }
+            // The store edition cannot read a workbook at all (`Distribution`), so it does not ask
+            // which sheet: the picker would list the sheets, take an answer, and only then be
+            // refused. Sent straight to the engine, the workbook gets the refusal sentence at once.
+            if needsSheetPicker(path), session.distribution.downloadsExtensions {
+                workbooks.append(path)
+            } else {
+                await open(path: path)
+            }
         }
         guard let first = workbooks.first else { return }
         modalSheet = .workbook(path: first)
@@ -679,6 +703,23 @@ public func needsSheetPicker(_ path: String) -> Bool {
 /// thing that was refused.
 public func openArguments(_ urls: [URL]) -> [String] {
     urls.map { $0.isFileURL ? $0.path : $0.absoluteString }
+}
+
+/// The line under the Open button that says what can be opened, for this copy of Sift.
+///
+/// The store edition names only what it can read. Listing Excel and Delta there would be an
+/// invitation to try the two things it is certain to refuse.
+public func openableFormatsLine(_ distribution: Distribution) -> String {
+    distribution.downloadsExtensions
+        ? "CSV, Parquet, JSON, Excel, Delta, or a folder"
+        : "CSV, Parquet, JSON, or a folder"
+}
+
+/// The open panel's one line of guidance, for this copy of Sift. Same rule as above.
+public func openPanelMessage(_ distribution: Distribution) -> String {
+    distribution.downloadsExtensions
+        ? "Pick files, a folder of parquet, or a Delta table"
+        : "Pick files, or a folder of parquet"
 }
 
 /// Which of them belong in File > Open Recent: the file URLs, and nothing else.

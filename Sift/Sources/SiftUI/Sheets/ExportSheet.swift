@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SiftCore
 import SiftEngine
@@ -68,8 +69,72 @@ public func retargetExtension(_ dest: String, to ext: String) -> String {
 /// `String(format: "%.1f")`, matching every other timing this branch prints (Verification.swift's
 /// line renderer) and never a `NumberFormatter`.
 public func exportToast(_ result: ExportResult) -> String {
-    "Wrote \(humanBytes(result.bytes)) to \(result.dest) in "
+    exportToast(result, at: result.dest)
+}
+
+/// The same sentence, naming where the file ENDED UP rather than where the engine wrote it. The
+/// Mac App Store edition writes to a staging file first (`ExportSheet.runThroughSavePanel`), and
+/// a toast naming that would send the reader to a temporary folder that is already gone.
+public func exportToast(_ result: ExportResult, at path: String) -> String {
+    "Wrote \(humanBytes(result.bytes)) to \(path) in "
         + String(format: "%.1f", result.milliseconds) + " ms"
+}
+
+// MARK: - the Mac App Store edition's export
+//
+// 🔴 The sandbox lets an app write only where the person pointed in a save panel, and the grant is
+// for THAT path and nothing beside it. The engine's export cannot be aimed straight at it: DuckDB's
+// COPY is free to write a sibling temporary file and rename it into place, and a sibling is exactly
+// what the grant does not cover. So the store edition exports in two steps: the engine writes into
+// the app's own temporary folder, which is always writable, and `installExport` moves the finished
+// file to the path the panel returned. Rule 3 of Export.swift (never silently replace a file) is
+// kept by the panel itself, which asks before it returns a path that already exists.
+
+/// The file name the save panel starts with: `<table>_export.<ext>`, the same stem
+/// `defaultExportDestination` gives the direct build's path box.
+public func exportFileName(table: String, ext: String) -> String {
+    "\(table)_export.\(ext)"
+}
+
+/// A fresh staging path for one export: `<temporary>/sift-export-<uuid>/<fileName>`.
+///
+/// Its own directory per export, so two exports of the same name cannot meet, and so
+/// `discardStagedExport` removes a folder this code created rather than a file it has to trust the
+/// name of. The file keeps the destination's name because DuckDB reads nothing from it but the
+/// engine's own messages do quote it.
+public func stagedExportURL(fileName: String, in temporary: URL) -> URL {
+    temporary
+        .appendingPathComponent("sift-export-\(UUID().uuidString)", isDirectory: true)
+        .appendingPathComponent(fileName, isDirectory: false)
+}
+
+/// Put a finished export where the person asked for it, replacing what is there.
+///
+/// Replacing is the caller's decision and by this point it has been made: the save panel asked
+/// "Replace?" before it returned this destination. Remove-then-move rather than
+/// `replaceItemAt`, which wants a scratch directory beside the destination and the sandbox grant
+/// covers the one path only.
+public func installExport(from staged: URL, to destination: URL) throws {
+    let files = FileManager.default
+    if files.fileExists(atPath: destination.path) {
+        try files.removeItem(at: destination)
+    }
+    try files.moveItem(at: staged, to: destination)
+}
+
+/// Remove one export's staging directory, whether or not the export got as far as creating it.
+///
+/// Failure is ignored on purpose and that is not a swallowed error: the directory is under the
+/// temporary folder, which the system empties without being asked, and there is nothing the
+/// person could do about a sentence saying a scratch folder outlived its export.
+public func discardStagedExport(_ staged: URL) {
+    let directory = staged.deletingLastPathComponent()
+    guard FileManager.default.fileExists(atPath: directory.path) else { return }
+    do {
+        try FileManager.default.removeItem(at: directory)
+    } catch {
+        return
+    }
 }
 
 // MARK: - the sheet
@@ -86,6 +151,11 @@ public struct ExportSheet: View {
     @State private var overwrite = false
     @State private var running = false
     @State private var error: String?
+
+    /// True in the Mac App Store edition: the destination comes from a save panel, never from a
+    /// typed path. See the "Mac App Store edition's export" section above.
+    private var usesSavePanel: Bool { session.distribution.writesOnlyWherePanelSays }
+    private var formats: [ExportFormat] { availableExportFormats(for: session.distribution) }
 
     /// `onExported` receives the toast sentence. The banner lives on `AppState`, which this sheet
     /// deliberately does not reach into — the presenting view owns that seam.
@@ -113,13 +183,15 @@ public struct ExportSheet: View {
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
 
-            TextField("destination", text: $dest)
-                .textFieldStyle(.roundedBorder)
-                .font(.siftLabelMono)
+            if !usesSavePanel {
+                TextField("destination", text: $dest)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.siftLabelMono)
+            }
 
             HStack {
                 Picker("", selection: $formatKey) {
-                    ForEach(exportFormats, id: \.key) { format in
+                    ForEach(formats, id: \.key) { format in
                         Text(exportLabel(forKey: format.key)).tag(format.key)
                     }
                 }
@@ -129,7 +201,11 @@ public struct ExportSheet: View {
                     guard let format = exportFormat(named: key) else { return }
                     dest = retargetExtension(dest, to: format.ext)
                 }
-                Toggle("overwrite if it exists", isOn: $overwrite).font(.siftLabel)
+                // The save panel asks about replacing a file itself, so the toggle would be a
+                // second answer to a question that is about to be put properly.
+                if !usesSavePanel {
+                    Toggle("overwrite if it exists", isOn: $overwrite).font(.siftLabel)
+                }
                 Spacer()
             }
 
@@ -144,13 +220,53 @@ public struct ExportSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Export") { Task { await run() } }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(running || dest.isEmpty)
+                // The ellipsis is the platform's own signal that another question follows, which
+                // in the store edition it does: where to put the file.
+                Button(usesSavePanel ? "Export\u{2026}" : "Export") {
+                    Task {
+                        if usesSavePanel { await runThroughSavePanel() } else { await run() }
+                    }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(running || (!usesSavePanel && dest.isEmpty))
             }
         }
         .padding(16)
         .frame(width: 520)
+    }
+
+    /// The Mac App Store edition's export: ask where, write to staging, move into place.
+    ///
+    /// Cancelling the panel leaves the sheet open and says nothing, like cancelling any panel.
+    @MainActor
+    private func runThroughSavePanel() async {
+        guard let format = exportFormat(named: formatKey) else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = exportFileName(table: table.name, ext: format.ext)
+        // Start beside the source, where the direct build's path box starts. A merged table has
+        // no file behind it, and then the panel opens wherever it last was.
+        let source = table.spec.key.path
+        if !source.isEmpty {
+            panel.directoryURL = URL(fileURLWithPath: source).deletingLastPathComponent()
+        }
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let destination = panel.url else { return }
+
+        running = true
+        defer { running = false }
+        let staged = stagedExportURL(
+            fileName: destination.lastPathComponent, in: FileManager.default.temporaryDirectory)
+        defer { discardStagedExport(staged) }
+        do {
+            // `overwrite: true` is about the staging file, which is this call's own and brand new.
+            let result = try await session.export(
+                table.name, dest: staged.path, format: formatKey, overwrite: true)
+            try installExport(from: staged, to: destination)
+            onExported(exportToast(result, at: destination.path))
+            dismiss()
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 
     private func run() async {

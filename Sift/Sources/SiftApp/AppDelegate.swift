@@ -171,8 +171,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let fileItem = NSMenuItem()
         let fileMenu = NSMenu(title: "File")
         fileMenu.addItem(withTitle: "Open…", action: #selector(showOpenPanel), keyEquivalent: "o")
-        fileMenu.addItem(
-            withTitle: "Open Location…", action: #selector(openLocationAction), keyEquivalent: "l")
+        // Not in the Mac App Store edition: see `AppState.presentOpenLocation`.
+        if Distribution.current.reachesNetwork {
+            fileMenu.addItem(
+                withTitle: "Open Location…", action: #selector(openLocationAction),
+                keyEquivalent: "l")
+        }
         let recents = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
         // 🔴 NOT the `NSRecentDocumentsMenu` identifier the shell used, and that is MEASURED, not a
         // preference. With the identifier set, AppKit adopts the submenu — and then lists nothing:
@@ -264,8 +268,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // `checkRemoteExtension` both refuse a URL with a sentence naming "Data → Connections…" — so
         // until this item existed the engine's own instructions pointed at a place that was not in
         // the product. `validateMenuItem` needs no case for it: it is always available, by design.
-        dataMenu.addItem(
-            withTitle: "Connections…", action: #selector(connectionsAction), keyEquivalent: "")
+        //
+        // Left out of the Mac App Store edition, where the engine's refusal names no such place
+        // (`storeEditionRemoteRefusal`): that copy opens files on this Mac only.
+        if Distribution.current.reachesNetwork {
+            dataMenu.addItem(
+                withTitle: "Connections…", action: #selector(connectionsAction), keyEquivalent: "")
+        }
         dataItem.submenu = dataMenu
         main.addItem(dataItem)
 
@@ -370,6 +379,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openRecent(_ sender: NSMenuItem) {
         guard !termination.isClosing else { return }
         guard let state, let url = sender.representedObject as? URL else { return }
+        // In the sandboxed Mac App Store edition the recents list hands back security-scoped URLs,
+        // and the file behind one cannot be read until access is started. Outside the sandbox the
+        // call answers false and changes nothing, so it is made in both editions rather than
+        // branched on. Never balanced with a stop on purpose: the engine keeps reading the file for
+        // as long as its table is open, which this method cannot see the end of.
+        _ = url.startAccessingSecurityScopedResource()
         note([url])
         Task { await state.open(paths: [url.path]) }
     }
@@ -395,7 +410,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // table, so the panel has to allow picking one.
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
-        panel.message = "Pick files, a folder of parquet, or a Delta table"
+        panel.message = openPanelMessage(Distribution.current)
         guard panel.runModal() == .OK, !termination.isClosing else { return }
         note(panel.urls)
         let paths = panel.urls.map(\.path)
