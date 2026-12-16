@@ -4,7 +4,7 @@ import ServiceManagement
 import StayLitCore
 
 final class Preferences {
-    static let identifier = "com.andrew.staylit"
+    static let identifier = Edition.current.bundleIdentifier
     static let changed = Notification.Name("com.andrew.mactools.settingsChanged")
     static let statusRequest = Notification.Name("com.andrew.staylit.statusRequest")
     static let statusReply = Notification.Name("com.andrew.staylit.statusReply")
@@ -13,7 +13,7 @@ final class Preferences {
 
     var settings: StayLitSettings {
         defaults.synchronize()
-        return store.settings
+        return store.settings(for: .current)
     }
 
     func apply(_ patch: SettingsPatch) throws {
@@ -24,9 +24,13 @@ final class Preferences {
         }
         store.write(patch)
         defaults.synchronize()
+        // The App Store edition has no manager to tell; its own window applies the change.
+        guard Edition.current.usesMacTools else { return }
         DistributedNotificationCenter.default().postNotificationName(Self.changed, object: Self.identifier, userInfo: nil, deliverImmediately: true)
     }
 
+    // The settings bridge answers Mac Tools. The App Store edition is compiled without it.
+    #if !STAYLIT_STORE
     /// The running app's live state: its permissions, the sentence the menu shows, and
     /// the displays it has read. Falls back to this process's own checks when no single
     /// copy at this bundle path answers within half a second.
@@ -89,4 +93,5 @@ final class Preferences {
             FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8)); return 1
         }
     }
+    #endif
 }
