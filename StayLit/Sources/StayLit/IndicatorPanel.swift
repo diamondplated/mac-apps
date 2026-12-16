@@ -1,3 +1,5 @@
+// Part of the display keys, which the App Store edition is compiled without.
+#if !STAYLIT_STORE
 import AppKit
 import SwiftUI
 import StayLitCore
@@ -59,3 +61,4 @@ final class IndicatorPanel {
         return panel
     }
 }
+#endif

@@ -149,6 +149,56 @@ if plutil -extract RightHereAppGroup raw "$APP/Contents/Resources/Applications/R
     exit 1
 fi
 rm -rf "$RIGHTHERE_STORE_DIR"
+# StayLit's App Store edition is its own compile, without the display keys: they need a
+# private display interface and an event tap. Check the bundle's structure and what its
+# binary leaves out. The script already ran the bare binary's self-check; the sandboxed
+# bundle is not run here, which would create its container.
+sh -n "$PROJECT_DIR/StayLit/build-app-store.sh"
+STAYLIT_DIRECT_BINARY="$APP/Contents/Resources/Applications/StayLit.app/Contents/MacOS/StayLit"
+# The leave-out checks only mean something if they can fail: the direct build must trip
+# each one, or the names being looked for are the wrong names.
+for name in IOAVService DCPAVServiceProxy; do
+    LC_ALL=C grep -aF "$name" "$STAYLIT_DIRECT_BINARY" >/dev/null
+done
+STAYLIT_DIRECT_IMPORTS=$(nm -u "$STAYLIT_DIRECT_BINARY")
+for symbol in _CGEventTapCreate _AXIsProcessTrusted; do
+    case "$STAYLIT_DIRECT_IMPORTS" in
+        *"$symbol"*) ;;
+        *) echo "The direct StayLit build does not import $symbol, so the store check for it proves nothing." >&2; exit 1 ;;
+    esac
+done
+STAYLIT_STORE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/staylit-store.XXXXXX")
+"$PROJECT_DIR/StayLit/build-app-store.sh" --output "$STAYLIT_STORE_DIR" >/dev/null
+STAYLIT_STORE_APP="$STAYLIT_STORE_DIR/StayLit.app"
+STAYLIT_STORE_BINARY="$STAYLIT_STORE_APP/Contents/MacOS/StayLit"
+codesign --verify --strict "$STAYLIT_STORE_APP"
+"$PROJECT_DIR/scripts/check-signing.sh" "$STAYLIT_STORE_APP"
+require_entitlement "$STAYLIT_STORE_APP" com.apple.security.app-sandbox
+# The sandbox is the whole list: no files, network, devices, Apple Events or exceptions.
+staylit_entitlements=$(codesign --display --entitlements - --xml "$STAYLIT_STORE_APP" 2>/dev/null | plutil -convert json -o - - 2>/dev/null || true)
+test "$staylit_entitlements" = '{"com.apple.security.app-sandbox":true}'
+test "$(plutil -extract CFBundleIdentifier raw "$STAYLIT_STORE_APP/Contents/Info.plist")" = dev.blumhardt.staylit
+test "$(plutil -extract LSMinimumSystemVersion raw "$STAYLIT_STORE_APP/Contents/Info.plist")" = 14.0
+test "$(plutil -extract LSApplicationCategoryType raw "$STAYLIT_STORE_APP/Contents/Info.plist")" = public.app-category.utilities
+if plutil -extract MacToolsSettingsProtocolVersion raw "$STAYLIT_STORE_APP/Contents/Info.plist" >/dev/null 2>&1; then
+    echo "StayLit's App Store copy still asks Mac Tools to manage it." >&2
+    exit 1
+fi
+lipo "$STAYLIT_STORE_BINARY" -verify_arch arm64
+lipo "$STAYLIT_STORE_BINARY" -verify_arch x86_64
+for name in IOAVService DCPAVServiceProxy; do
+    if LC_ALL=C grep -aF "$name" "$STAYLIT_STORE_BINARY" >/dev/null; then
+        echo "StayLit's App Store binary names $name." >&2
+        exit 1
+    fi
+done
+STAYLIT_STORE_IMPORTS=$(nm -u "$STAYLIT_STORE_BINARY")
+for symbol in _CGEventTapCreate _AXIsProcessTrusted; do
+    case "$STAYLIT_STORE_IMPORTS" in
+        *"$symbol"*) echo "StayLit's App Store binary imports $symbol." >&2; exit 1 ;;
+    esac
+done
+rm -rf "$STAYLIT_STORE_DIR"
 # Latent's model weights are third-party and user-installed; Mac Tools must never redistribute them.
 for resource in Models Tokenizer; do
     test ! -e "$APP/Contents/Resources/Applications/Latent.app/Contents/Resources/$resource"
