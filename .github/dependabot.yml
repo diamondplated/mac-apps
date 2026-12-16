@@ -39,8 +39,10 @@ updates:
     ignore:
       # coremltools 9.0 can't convert on NumPy 2 (see Latent/scripts/requirements.txt).
       # Revisit when coremltools moves past 9.0.
+      # A range like `numpy<2.0` isn't a version bump, so update-types alone let
+      # Dependabot widen it to `<3.0` (#136). Block every 2.x target instead.
       - dependency-name: numpy
-        update-types: ["version-update:semver-major"]
+        versions: [">=2.0"]
     groups:
       pip-security:
         applies-to: security-updates
