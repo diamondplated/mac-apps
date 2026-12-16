@@ -192,6 +192,13 @@ public actor ArchiveExtractor {
     /// reviewable locations are accepted; an arbitrary executable injected
     /// earlier in PATH must never become an archive parser implicitly.
     public static func locate(tool: String) -> String? {
+        // The Mac App Store edition runs in the App Sandbox and must not run a
+        // program from outside the system: it opens zip and tar archives only.
+        // The system sets this variable for sandboxed processes alone.
+        if let container = ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"],
+           !container.isEmpty {
+            return nil
+        }
         let fm = FileManager.default
         for prefix in homebrewSearchPaths {
             let candidate = "\(prefix)/\(tool)"
