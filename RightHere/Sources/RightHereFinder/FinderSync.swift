@@ -9,11 +9,49 @@ import RightHereCore
 final class RightHereFinderSync: FIFinderSync {
     /// The extensions offered by the menu last built; a submenu item's tag indexes into this.
     private var offeredExtensions: [String] = []
+    /// The app group in the Mac App Store edition; nil in the direct build.
+    private let appGroup = StoreEdition.appGroup()
+    /// Store edition only: the folders the user chose in the RightHere app.
+    private var access: FolderAccess?
 
     override init() {
         super.init()
-        // Register for "/" so the items appear everywhere Finder allows.
-        FIFinderSyncController.default().directoryURLs = [URL(fileURLWithPath: "/")]
+        guard let appGroup else {
+            // Register for "/" so the items appear everywhere Finder allows.
+            FIFinderSyncController.default().directoryURLs = [URL(fileURLWithPath: "/")]
+            return
+        }
+        // The App Store edition has no blanket file access. It registers, and can write to,
+        // only the folders the user added in the app, which it learns from the app group.
+        access = FolderAccess(own: GrantStore(defaults: .standard, key: StoreEdition.bookmarksKey))
+        refreshFolders()
+        // Finder keeps the extension in the background; without immediate delivery a newly
+        // added folder would wait for the next menu.
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(foldersChanged(_:)),
+                                                            name: StoreEdition.foldersChanged(appGroup: appGroup), object: nil,
+                                                            suspensionBehavior: .deliverImmediately)
+    }
+
+    // MARK: Folders (App Store edition)
+
+    @objc private func foldersChanged(_ notification: Notification) { refreshFolders() }
+
+    /// Opens the folders the app lists, registers them with Finder and tells the app which
+    /// ones are open. Does nothing in the direct build, and next to nothing when nothing changed.
+    private func refreshFolders() {
+        guard let appGroup, let access, let shared = UserDefaults(suiteName: appGroup) else { return }
+        let urls = Set(access.refresh(handoffs: GrantStore(defaults: shared, key: StoreEdition.handoffsKey).grants))
+        let controller = FIFinderSyncController.default()
+        if controller.directoryURLs != urls { controller.directoryURLs = urls }
+        guard shared.stringArray(forKey: StoreEdition.activeKey) != access.activePaths else { return }
+        shared.set(access.activePaths, forKey: StoreEdition.activeKey)
+        DistributedNotificationCenter.default().postNotificationName(StoreEdition.accessChanged(appGroup: appGroup), object: nil,
+                                                                     userInfo: nil, deliverImmediately: true)
+    }
+
+    /// The settings: RightHere's own domain in the direct build, the app group in the store edition.
+    private var settingsDefaults: UserDefaults? {
+        UserDefaults(suiteName: StoreEdition.settingsSuite(appGroup: appGroup))
     }
 
     // MARK: Toolbar button
@@ -35,9 +73,10 @@ final class RightHereFinderSync: FIFinderSync {
         case .toolbarItemMenu: kind = .toolbar
         default: kind = .sidebar
         }
-        // Read at each menu build, so a change in Mac Tools shows up the next time a menu opens.
-        let defaults = UserDefaults(suiteName: RightHereSettings.domain)
-        let settings = defaults.map { SettingsStore(defaults: $0).settings } ?? RightHereSettings()
+        // A folder that could not be opened earlier (a drive that was away) gets another try.
+        refreshFolders()
+        // Read at each menu build, so a change in the settings shows up the next time a menu opens.
+        let settings = settingsDefaults.map { SettingsStore(defaults: $0).settings } ?? RightHereSettings()
         for entry in MenuModel.entries(settings: settings, kind: kind) {
             switch entry {
             case .newFile(let extensions):
@@ -85,8 +124,7 @@ final class RightHereFinderSync: FIFinderSync {
     @objc private func openTerminal(_ sender: NSMenuItem) {
         let isDirectory: (URL) -> Bool = { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
         guard let folder = Target.terminalFolder(selection: selection, targeted: targeted, isDirectory: isDirectory) else { NSSound.beep(); return }
-        let defaults = UserDefaults(suiteName: RightHereSettings.domain)
-        let saved = defaults.map { SettingsStore(defaults: $0).settings.terminalBundleIdentifier } ?? Terminal.fallbackIdentifier
+        let saved = settingsDefaults.map { SettingsStore(defaults: $0).settings.terminalBundleIdentifier } ?? Terminal.fallbackIdentifier
         let available = Terminal.available { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil }
         let identifier = Terminal.resolve(saved: saved, available: available).identifier
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier) else { NSSound.beep(); return }

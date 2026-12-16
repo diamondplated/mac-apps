@@ -106,6 +106,49 @@ if plutil -extract MacToolsSettingsProtocolVersion raw "$MIXBAR_STORE_APP/Conten
     exit 1
 fi
 rm -rf "$MIXBAR_STORE_DIR"
+# RightHere's App Store edition is the same two binaries signed again without the
+# extension's temporary exceptions. Check its structure only: running an ad-hoc sandboxed
+# copy here would create its containers and register a second Finder extension.
+sh -n "$PROJECT_DIR/RightHere/build-app-store.sh"
+RIGHTHERE_STORE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/righthere-store.XXXXXX")
+"$PROJECT_DIR/RightHere/build-app-store.sh" --from "$APP/Contents/Resources/Applications/RightHere.app" --output "$RIGHTHERE_STORE_DIR" >/dev/null
+RIGHTHERE_STORE_APP="$RIGHTHERE_STORE_DIR/RightHere.app"
+RIGHTHERE_STORE_APPEX="$RIGHTHERE_STORE_APP/Contents/PlugIns/RightHereFinder.appex"
+RIGHTHERE_STORE_GROUP=0000000000.dev.blumhardt.righthere
+codesign --verify --deep --strict "$RIGHTHERE_STORE_APP"
+codesign --verify --strict "$RIGHTHERE_STORE_APPEX"
+"$PROJECT_DIR/scripts/check-signing.sh" "$RIGHTHERE_STORE_APP" "$RIGHTHERE_STORE_APPEX"
+test "$(plutil -extract CFBundleIdentifier raw "$RIGHTHERE_STORE_APP/Contents/Info.plist")" = dev.blumhardt.righthere
+test "$(plutil -extract CFBundleIdentifier raw "$RIGHTHERE_STORE_APPEX/Contents/Info.plist")" = dev.blumhardt.righthere.finder
+test "$(plutil -extract LSApplicationCategoryType raw "$RIGHTHERE_STORE_APP/Contents/Info.plist")" = public.app-category.utilities
+for bundle in "$RIGHTHERE_STORE_APP" "$RIGHTHERE_STORE_APPEX"; do
+    require_entitlement "$bundle" com.apple.security.app-sandbox
+    require_entitlement "$bundle" com.apple.security.files.bookmarks.app-scope
+    # Both halves must name the same app group, in the Info.plist the code reads and in
+    # the signature the sandbox reads, or the extension never learns a folder.
+    test "$(plutil -extract RightHereAppGroup raw "$bundle/Contents/Info.plist")" = "$RIGHTHERE_STORE_GROUP"
+    entitlements=$(codesign --display --entitlements - --xml "$bundle" 2>/dev/null | plutil -convert json -o - - 2>/dev/null || true)
+    case "$entitlements" in
+        *"\"com.apple.security.application-groups\":[\"$RIGHTHERE_STORE_GROUP\"]"*) ;;
+        *) echo "$bundle is not in the app group $RIGHTHERE_STORE_GROUP." >&2; exit 1 ;;
+    esac
+    case "$entitlements" in
+        *temporary-exception*) echo "$bundle still carries a temporary exception entitlement." >&2; exit 1 ;;
+    esac
+done
+for key in MacToolsSettingsProtocolVersion LSUIElement; do
+    if plutil -extract "$key" raw "$RIGHTHERE_STORE_APP/Contents/Info.plist" >/dev/null 2>&1; then
+        echo "RightHere's App Store copy still has $key." >&2
+        exit 1
+    fi
+done
+# The copy Mac Tools ships must not name an app group: that key alone is what makes a store edition.
+if plutil -extract RightHereAppGroup raw "$APP/Contents/Resources/Applications/RightHere.app/Contents/Info.plist" >/dev/null 2>&1 \
+    || plutil -extract RightHereAppGroup raw "$APPEX/Contents/Info.plist" >/dev/null 2>&1; then
+    echo "The direct RightHere build must not name an app group." >&2
+    exit 1
+fi
+rm -rf "$RIGHTHERE_STORE_DIR"
 # Latent's model weights are third-party and user-installed; Mac Tools must never redistribute them.
 for resource in Models Tokenizer; do
     test ! -e "$APP/Contents/Resources/Applications/Latent.app/Contents/Resources/$resource"

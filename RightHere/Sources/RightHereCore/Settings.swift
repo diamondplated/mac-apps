@@ -57,6 +57,28 @@ public enum ExtensionName {
     }
 }
 
+/// Adding a New File type by hand, for the App Store edition's own settings window. The
+/// rules and the words are the ones Mac Tools uses on RightHere's page.
+public enum NewFileTypes {
+    /// A typed extension as RightHere stores it, or nil if it is not one: 1 to 10 letters
+    /// and digits, lowercase, without the dot.
+    public static func cleaned(_ text: String) -> String? {
+        var ext = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        while ext.hasPrefix(".") || ext.hasPrefix("*") { ext.removeFirst() }
+        return ExtensionName.isValid(ext) ? ext : nil
+    }
+
+    /// The list with one more type, or why it cannot be added.
+    public static func adding(_ text: String, to current: [String]) -> Result<[String], SettingsError> {
+        guard let ext = cleaned(text) else { return .failure(.invalid("Enter a file extension of up to 10 letters and digits, like txt.")) }
+        guard !current.contains(ext) else { return .failure(.invalid("New File already offers .\(ext).")) }
+        guard current.count < ExtensionName.maximumCount else {
+            return .failure(.invalid("New File can offer up to \(ExtensionName.maximumCount) types. Remove one first."))
+        }
+        return .success(current + [ext])
+    }
+}
+
 /// A validated settings patch. The whole patch is checked before anything is written.
 public struct SettingsPatch {
     public static let booleanKeys: Set<String> = ["showsNewFile", "showsOpenTerminal", "showsCopyPath"]
@@ -106,6 +128,7 @@ public struct SettingsPatch {
 
 /// Reads and writes the settings in one preferences domain. The app writes it; the sandboxed
 /// extension reads it through a read-only shared-preference exception for exactly this domain.
+/// In the App Store edition the domain is the app group instead, which both may read and write.
 public struct SettingsStore {
     public let defaults: UserDefaults
     public init(defaults: UserDefaults) { self.defaults = defaults }
