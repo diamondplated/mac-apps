@@ -66,6 +66,14 @@ public final class AppState {
     @ObservationIgnored var beforeOpenForTest: ((String) async throws -> Void)?
     @ObservationIgnored var downloadExtensionForTest: ((ExtensionDownloadRequest) async throws -> Void)?
 
+    /// Counts opened files and asks for an App Store rating once (`ReviewPrompter`). Nil unless the
+    /// app sets it, so no test that builds an `AppState` writes to anyone's preferences.
+    @ObservationIgnored public var reviewPrompter: ReviewPrompter?
+    /// True while `reopen(_:with:)` swaps a table for a re-read of the same file. That close is
+    /// not the person finishing and that open is not another file, so neither counts toward the
+    /// rating question.
+    @ObservationIgnored private var replacingATable = false
+
     public init(session: Session) {
         self.session = session
         self.engine = session.engineInfo()   // nonisolated
@@ -122,6 +130,7 @@ public final class AppState {
                 path, sheet: sheet, nullPadding: nullPadding, skipPreamble: skipPreamble)
             await refresh()
             activeName = t.name
+            if !replacingATable { reviewPrompter?.fileOpened() }
         } catch let error as SessionError where error.extensionDownload != nil {
             guard let request = error.extensionDownload else { return }
             let pending = PendingExtensionOpen(request: request, path: path, sheet: sheet,
@@ -190,6 +199,8 @@ public final class AppState {
             banner = refusal
             return
         }
+        replacingATable = true
+        defer { replacingATable = false }
         await close(table.name)
         // `close` puts a refusal on the banner and carries on — a live merge reading this table is
         // the one that happens. Opening a second copy on top of that sentence would be the app
@@ -225,15 +236,19 @@ public final class AppState {
         // detail pane flashes its no-file-open state on the way to the next table.
         if activeName == name { activeName = tables.first?.name }
         dismissSheetWithoutASubject()
+        var closed = false
         do {
             try await session.closeTable(name)
             models[name] = nil
+            closed = true
         } catch {
             banner = error.localizedDescription
             activeName = wasActive
             modalSheet = wasShowing
         }
         await refresh()
+        // After the refresh, so "empty" is the engine's answer and not the optimistic mirror's.
+        if closed, tables.isEmpty, !replacingATable { reviewPrompter?.windowEmptied() }
     }
 
     /// Close a modal whose subject table has left the catalog.
