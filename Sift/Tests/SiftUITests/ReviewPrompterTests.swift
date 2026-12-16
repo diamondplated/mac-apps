@@ -149,8 +149,12 @@ private final class Harness {
         "reviewPrompt.asked", "reviewPrompt.firstDay", "reviewPrompt.opens", "reviewPrompt.sawALaterDay",
     ])
     #expect(values["reviewPrompt.opens"] as? Int == 1)
-    // The start of the day, not the moment: 10 days after the reference date, midnight UTC.
-    #expect(values["reviewPrompt.firstDay"] as? Double == 10 * 86_400)
+    // The start of the day, not the moment: 10 days after the reference date, midnight UTC. Both
+    // sides are typed before `#expect` sees them: left as a bare literal, the right side is read
+    // as an Int there and a correct Double never equals it.
+    let midnight: Double = 10 * 86_400
+    let firstDay = values["reviewPrompt.firstDay"] as? Double
+    #expect(firstDay == midnight)
     #expect(values["reviewPrompt.sawALaterDay"] as? Bool == false)
     #expect(values["reviewPrompt.asked"] as? Bool == false)
 
@@ -159,7 +163,8 @@ private final class Harness {
     prompter.fileOpened()
     prompter.windowEmptied()
     #expect(harness.storage.values["reviewPrompt.opens"] as? Int == 3)
-    #expect(harness.storage.values["reviewPrompt.firstDay"] as? Double == 10 * 86_400)
+    let firstDayLater = harness.storage.values["reviewPrompt.firstDay"] as? Double
+    #expect(firstDayLater == midnight, "the first day moved when a later day was seen")
     #expect(harness.storage.values["reviewPrompt.sawALaterDay"] as? Bool == true)
     #expect(harness.storage.values["reviewPrompt.asked"] as? Bool == true)
 }
