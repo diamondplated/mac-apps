@@ -13,7 +13,7 @@ enum SelfCheck {
         let refusesScript = LinkCleaning.unwrap("https://www.google.com/url?q=javascript%3Aalert(1)") == nil
         let rule = RouteRule(domain: "*", includeSubdomains: false, browserIdentifier: "com.apple.Safari", profileDirectory: nil, sourceBundleIdentifier: "com.tinyspeck.slackmacgap")
         let matches = Routing.matchesSource(rule, source: "com.tinyspeck.slackmacgap") && !Routing.matchesSource(rule, source: nil)
-        return strips && untouched && unwraps && refusesScript && matches && files()
+        return strips && untouched && unwraps && refusesScript && matches && files() && editions()
     }
 
     /// File rules, against a stand-in for Launch Services.
@@ -32,5 +32,21 @@ enum SelfCheck {
         let outside = FileRouting.decide(file: URL(fileURLWithPath: "/Users/someone/Other/notes.md"), rules: rules, fallbacks: ["md": TakenType(fallback: "com.example.old")], service: service, home: "/Users/someone")
         let blocked = (try? FileRouting.normalizedExtension("sh")) == nil && (try? FileRouting.normalizedExtension("MD")) == "md"
         return inside == .open(application: "com.example.editor", usedFallback: false) && outside == .open(application: "com.example.old", usedFallback: true) && blocked
+    }
+
+    /// What the App Store edition refuses, checked in both builds: a rule that names a
+    /// browser profile, and anything about file rules.
+    private static func editions() -> Bool {
+        let chrome = Browser(identifier: "com.google.Chrome", name: "Chrome", profiles: [BrowserProfile(directory: "Profile 1", name: "Work")])
+        let current = Configuration(defaultBrowserIdentifier: chrome.identifier, rules: [])
+        let profileRule = "{\"rules\":[{\"id\":\"8D2D6A0E-5B0B-4C55-9D5A-3D1C6B0E2F11\",\"domain\":\"example.com\",\"includeSubdomains\":true,\"browserIdentifier\":\"com.google.Chrome\",\"profileDirectory\":\"Profile 1\"}]}"
+        let plainRule = profileRule.replacingOccurrences(of: ",\"profileDirectory\":\"Profile 1\"", with: "")
+        func accepts(_ json: String, _ edition: Edition) -> Bool {
+            (try? SettingsPatch(data: Data(json.utf8), current: current, browsers: [chrome], fileService: StandInDefaults(), edition: edition)) != nil
+        }
+        return plainRule != profileRule && accepts(profileRule, .direct) && !accepts(profileRule, .store) && accepts(plainRule, .store)
+            && accepts("{\"stopRoutingFiles\":true}", .direct) && !accepts("{\"stopRoutingFiles\":true}", .store)
+            && !Edition.store.opensProfiles && !Edition.store.routesFiles && !Edition.store.usesMacTools
+            && Edition.current.bundleIdentifier == applicationIdentifier
     }
 }

@@ -241,6 +241,59 @@ if "$PROJECT_DIR/Latent/build-app-store.sh" --from "$LATENT_STORE_DIR/probe/Late
 fi
 grep -F "bundles Models" "$LATENT_STORE_DIR/probe.log" >/dev/null
 rm -rf "$LATENT_STORE_DIR"
+# LinkRoutes' App Store edition is its own compile, without browser profiles, file rules
+# and the Mac Tools bridge: the sandbox drops the launch argument that selects a profile.
+# Check the bundle's structure and what its binary leaves out. The script already ran the
+# bare binary's self-check; the sandboxed bundle is not run here, which would create its
+# container.
+sh -n "$PROJECT_DIR/LinkRoutes/build-app-store.sh"
+LINKROUTES_DIRECT_APP="$APP/Contents/Resources/Applications/LinkRoutes.app"
+LINKROUTES_DIRECT_BINARY="$LINKROUTES_DIRECT_APP/Contents/MacOS/LinkRoutes"
+# The leave-out checks only mean something if they can fail: the direct build must trip
+# each one, or the text being looked for is the wrong text.
+for name in '--profile-directory=' 'BraveSoftware/Brave-Browser' 'mactools://app/linkRoutes'; do
+    if ! LC_ALL=C grep -aF -e "$name" "$LINKROUTES_DIRECT_BINARY" >/dev/null; then
+        echo "The direct LinkRoutes build does not hold $name, so the store check for it proves nothing." >&2
+        exit 1
+    fi
+done
+# The same goes for the file types: the direct copy must still declare them.
+plutil -extract CFBundleDocumentTypes xml1 -o - "$LINKROUTES_DIRECT_APP/Contents/Info.plist" >/dev/null
+LINKROUTES_STORE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/linkroutes-store.XXXXXX")
+"$PROJECT_DIR/LinkRoutes/build-app-store.sh" --output "$LINKROUTES_STORE_DIR" >/dev/null
+LINKROUTES_STORE_APP="$LINKROUTES_STORE_DIR/LinkRoutes.app"
+LINKROUTES_STORE_BINARY="$LINKROUTES_STORE_APP/Contents/MacOS/LinkRoutes"
+LINKROUTES_STORE_PLIST="$LINKROUTES_STORE_APP/Contents/Info.plist"
+codesign --verify --strict "$LINKROUTES_STORE_APP"
+"$PROJECT_DIR/scripts/check-signing.sh" "$LINKROUTES_STORE_APP"
+require_entitlement "$LINKROUTES_STORE_APP" com.apple.security.app-sandbox
+# The sandbox and nothing else: any other entitlement is a new claim review has to accept.
+linkroutes_entitlements=$(codesign --display --entitlements - --xml "$LINKROUTES_STORE_APP" 2>/dev/null | plutil -convert json -o - - 2>/dev/null || true)
+test "$linkroutes_entitlements" = '{"com.apple.security.app-sandbox":true}'
+test "$(plutil -extract CFBundleIdentifier raw "$LINKROUTES_STORE_PLIST")" = dev.blumhardt.linkroutes
+test "$(plutil -extract LSMinimumSystemVersion raw "$LINKROUTES_STORE_PLIST")" = 14.0
+test "$(plutil -extract LSApplicationCategoryType raw "$LINKROUTES_STORE_PLIST")" = public.app-category.utilities
+if plutil -extract MacToolsSettingsProtocolVersion raw "$LINKROUTES_STORE_PLIST" >/dev/null 2>&1; then
+    echo "LinkRoutes' App Store copy still asks Mac Tools to manage it." >&2
+    exit 1
+fi
+if plutil -extract CFBundleDocumentTypes xml1 -o - "$LINKROUTES_STORE_PLIST" >/dev/null 2>&1; then
+    echo "LinkRoutes' App Store copy still offers to open files." >&2
+    exit 1
+fi
+case "$(plutil -extract CFBundleURLTypes xml1 -o - "$LINKROUTES_STORE_PLIST")" in
+    *'<string>http</string>'*'<string>https</string>'*) ;;
+    *) echo "LinkRoutes' App Store copy does not declare the web link schemes." >&2; exit 1 ;;
+esac
+lipo "$LINKROUTES_STORE_BINARY" -verify_arch arm64
+lipo "$LINKROUTES_STORE_BINARY" -verify_arch x86_64
+for name in '--profile-directory=' 'BraveSoftware/Brave-Browser' 'mactools://app/linkRoutes'; do
+    if LC_ALL=C grep -aF -e "$name" "$LINKROUTES_STORE_BINARY" >/dev/null; then
+        echo "LinkRoutes' App Store binary holds $name." >&2
+        exit 1
+    fi
+done
+rm -rf "$LINKROUTES_STORE_DIR"
 # Latent's model weights are third-party and user-installed; Mac Tools must never redistribute them.
 for resource in Models Tokenizer; do
     test ! -e "$APP/Contents/Resources/Applications/Latent.app/Contents/Resources/$resource"
