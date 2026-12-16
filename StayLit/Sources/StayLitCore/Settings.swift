@@ -11,6 +11,16 @@ public struct StayLitSettings: Equatable {
 
     /// The one media-key tap exists only while one of these is on.
     public var wantsKeyTap: Bool { brightnessKeysControlDisplays || volumeKeysControlDisplays }
+
+    /// What an edition acts on. The App Store edition has no display keys, so both
+    /// switches read off there whatever its preferences hold.
+    public func limited(to edition: Edition) -> StayLitSettings {
+        guard !edition.hasDisplayKeys else { return self }
+        var value = self
+        value.brightnessKeysControlDisplays = false
+        value.volumeKeysControlDisplays = false
+        return value
+    }
 }
 
 /// A bundle identifier as the bridge accepts it: 1–255 characters of letters,
@@ -36,16 +46,22 @@ public struct SettingsPatch {
                                                   "volumeKeysControlDisplays", "launchAtLogin"]
     public static let listKeys: Set<String> = ["keepAwakeApps"]
     public static var writableKeys: Set<String> { booleanKeys.union(listKeys) }
+    public static let displayKeys: Set<String> = ["brightnessKeysControlDisplays", "volumeKeysControlDisplays"]
+    /// The App Store edition has no display keys to switch on.
+    public static func writableKeys(for edition: Edition) -> Set<String> {
+        let all = booleanKeys.union(listKeys)
+        return edition.hasDisplayKeys ? all : all.subtracting(displayKeys)
+    }
     public static let readOnlyKeys: Set<String> = ["schemaVersion", "app", "loginStatus", "awakeReason", "externalDisplays",
                                                    "permissions", "permissionsSource"]
     public let values: [String: Any]
 
     /// Validates the whole patch before anything is written.
-    public init(data: Data) throws {
+    public init(data: Data, edition: Edition = .current) throws {
         guard data.count <= 65_536, let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw SettingsError.invalid("Expected a JSON object smaller than 64 KB.")
         }
-        guard Set(object.keys).isSubset(of: Self.writableKeys) else { throw SettingsError.invalid("Unknown or read-only setting.") }
+        guard Set(object.keys).isSubset(of: Self.writableKeys(for: edition)) else { throw SettingsError.invalid("Unknown or read-only setting.") }
         var cleaned: [String: Any] = [:]
         for (key, value) in object {
             if Self.booleanKeys.contains(key) {
@@ -89,6 +105,9 @@ public struct SettingsStore {
         return value
     }
 
+    /// The saved settings as an edition acts on them.
+    public func settings(for edition: Edition) -> StayLitSettings { settings.limited(to: edition) }
+
     public func write(_ patch: SettingsPatch) {
         for (key, value) in patch.values where key != "launchAtLogin" { defaults.set(value, forKey: key) }
     }
@@ -107,5 +126,11 @@ public struct SettingsStore {
 public enum SetupOffer {
     public static func shouldOffer(alreadyOffered: Bool, launchedAsLoginItem: Bool, needsAccess: Bool) -> Bool {
         !alreadyOffered && !launchedAsLoginItem && needsAccess
+    }
+
+    /// The App Store edition has nothing to set up, but a menu bar app shows nothing when
+    /// it opens. Its first launch by hand shows its settings window once, and no later one does.
+    public static func shouldShowSettings(alreadyShown: Bool, launchedAsLoginItem: Bool) -> Bool {
+        !alreadyShown && !launchedAsLoginItem
     }
 }

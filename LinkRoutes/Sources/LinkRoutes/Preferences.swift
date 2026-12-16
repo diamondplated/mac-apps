@@ -11,7 +11,23 @@ final class BrowserCatalog {
         "org.mozilla.firefoxdeveloperedition", "com.operasoftware.Opera", "com.vivaldi.Vivaldi",
         "company.thebrowser.Browser", "com.kagi.kagimacOS", "app.zen-browser.zen"
     ]
+    #if !LINKROUTES_STORE
     static let profileRoots = ["com.google.Chrome": "Google/Chrome", "com.microsoft.edgemac": "Microsoft Edge", "com.brave.Browser": "BraveSoftware/Brave-Browser"]
+    #endif
+    /// A Chromium browser's profiles, read from its own Local State file. The App Store
+    /// edition has none: its sandbox cannot read another app's files, and macOS drops the
+    /// launch argument that would select a profile.
+    static func profiles(of identifier: String) -> [BrowserProfile] {
+        #if LINKROUTES_STORE
+        return []
+        #else
+        guard let relative = profileRoots[identifier] else { return [] }
+        let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support").appendingPathComponent(relative)
+        let state = root.appendingPathComponent("Local State")
+        guard let size = try? state.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 8_388_608, let data = try? Data(contentsOf: state) else { return [] }
+        return Routing.profiles(data: data, root: root)
+        #endif
+    }
     static func application(_ identifier: String) -> URL? {
         guard supportedIdentifiers.contains(identifier), identifier != applicationIdentifier, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier),
               let bundle = Bundle(url: url), bundle.bundleIdentifier == identifier,
@@ -30,13 +46,7 @@ final class BrowserCatalog {
             guard let bundle = Bundle(url: url), let id = bundle.bundleIdentifier, !seen.contains(id), application(id) != nil else { return nil }
             seen.insert(id)
             let name = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? bundle.object(forInfoDictionaryKey: "CFBundleName") as? String ?? url.deletingPathExtension().lastPathComponent
-            var profiles: [BrowserProfile] = []
-            if let relative = profileRoots[id] {
-                let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support").appendingPathComponent(relative)
-                let state = root.appendingPathComponent("Local State")
-                if let size = try? state.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 8_388_608, let data = try? Data(contentsOf: state) { profiles = Routing.profiles(data: data, root: root) }
-            }
-            return Browser(identifier: id, name: name, profiles: profiles)
+            return Browser(identifier: id, name: name, profiles: BrowserCatalog.profiles(of: id))
         }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
     static func systemDefault() -> String? {
@@ -73,9 +83,15 @@ struct SettingsPatch {
     /// The complete replacement list, already validated, when the patch carries one.
     var fileRules: [FileRule]?
     var stopRoutingFiles = false
-    init(data: Data, current: Configuration, browsers: [Browser], fileService: FileDefaultsService = LaunchServicesFileDefaults()) throws {
+    /// The App Store edition routes web links only: it has no file rules to write or stop.
+    static func writableKeys(for edition: Edition) -> Set<String> {
+        var keys: Set<String> = ["launchAtLogin", "defaultBrowserIdentifier", "rules", "stripsTrackingParameters", "unwrapsRedirects"]
+        if edition.routesFiles { keys.formUnion(["fileRules", "stopRoutingFiles"]) }
+        return keys
+    }
+    init(data: Data, current: Configuration, browsers: [Browser], fileService: FileDefaultsService = LaunchServicesFileDefaults(), edition: Edition = .current) throws {
         guard data.count <= 262_144, let values = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              Set(values.keys).isSubset(of: ["launchAtLogin", "defaultBrowserIdentifier", "rules", "stripsTrackingParameters", "unwrapsRedirects", "fileRules", "stopRoutingFiles"]) else { throw RouteError.invalid("Unknown or read-only setting, or oversized patch.") }
+              Set(values.keys).isSubset(of: Self.writableKeys(for: edition)) else { throw RouteError.invalid("Unknown or read-only setting, or oversized patch.") }
         if let value = values["launchAtLogin"] {
             guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { throw RouteError.invalid("launchAtLogin must be a Boolean.") }
             launchAtLogin = number.boolValue
@@ -118,6 +134,8 @@ struct SettingsPatch {
                 guard Set(row.keys).isSubset(of: ["id", "domain", "includeSubdomains", "browserIdentifier", "profileDirectory", "sourceBundleIdentifier"]),
                       let bool = row["includeSubdomains"] as? NSNumber, CFGetTypeID(bool) == CFBooleanGetTypeID() else { throw RouteError.invalid("A rule contains unknown fields or an invalid includeSubdomains value.") }
                 if let source = row["sourceBundleIdentifier"], !(source is NSNull), !(source is String) { throw RouteError.invalid("sourceBundleIdentifier must be a string.") }
+                // Refused by name, so the reason is not "unavailable profile": this edition has no profiles at all.
+                if !edition.opensProfiles, let profile = row["profileDirectory"], !(profile is NSNull) { throw RouteError.invalid("The App Store edition cannot open a browser profile.") }
             }
             config.rules = try JSONDecoder().decode([RouteRule].self, from: JSONSerialization.data(withJSONObject: rows))
         }
@@ -161,14 +179,26 @@ final class Preferences {
         // One data value commits the complete routing configuration atomically.
         defaults.set(encoded, forKey: "routingConfiguration")
         defaults.synchronize()
-        DistributedNotificationCenter.default().postNotificationName(Self.changed, object: applicationIdentifier, userInfo: nil, deliverImmediately: true)
+        announce()
         if let fileFailure { throw fileFailure }
+    }
+    /// A change from the App Store edition's own settings window: the same validated patch
+    /// the bridge takes. A refused change throws and writes nothing.
+    func applyOwnSettings(_ values: [String: Any]) throws {
+        try apply(data: JSONSerialization.data(withJSONObject: values))
+    }
+    /// Tells Mac Tools and a running LinkRoutes that the settings changed. The App Store
+    /// edition has no manager and no second process: its window tells the app directly.
+    private func announce() {
+        guard Edition.current.usesMacTools else { return }
+        DistributedNotificationCenter.default().postNotificationName(Self.changed, object: applicationIdentifier, userInfo: nil, deliverImmediately: true)
     }
     /// The menu's "Stop Routing Files…": the same path as the bridge's `stopRoutingFiles`.
     func stopRoutingFiles() throws {
-        defer { DistributedNotificationCenter.default().postNotificationName(Self.changed, object: applicationIdentifier, userInfo: nil, deliverImmediately: true) }
+        defer { announce() }
         try fileStore.stopRouting(service: LaunchServicesFileDefaults())
     }
+    #if !LINKROUTES_STORE
     static func runCommand(_ arguments: [String]) -> Int32 {
         do {
             guard arguments.count == 2, ["read", "write"].contains(arguments[1]) else { throw RouteError.invalid("Usage: --mac-tools-settings read|write") }
@@ -181,4 +211,5 @@ final class Preferences {
             FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8)); return 1
         }
     }
+    #endif
 }

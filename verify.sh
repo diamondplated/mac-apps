@@ -11,7 +11,7 @@ esac
 for script in build-app.sh install-app.sh verify.sh DockPeek/build_app.sh ScrollSplit/build-app.sh LinkRoutes/build-app.sh StayLit/build-app.sh MixBar/build-app.sh RightHere/build-app.sh Latent/scripts/build_app.sh Sift/build-app.sh Sift/scripts/fetch-duckdb.sh scripts/release.sh scripts/check-signing.sh; do
     bash -n "$PROJECT_DIR/$script"
 done
-for script in build-app.sh install-app.sh qa.sh; do
+for script in build-app.sh build-app-store.sh install-app.sh qa.sh; do
     sh -n "$PROJECT_DIR/ScreenWren/$script"
 done
 sh -n "$PROJECT_DIR/scripts/verify-login.sh" "$PROJECT_DIR/scripts/install-login-check.sh"
@@ -87,6 +87,213 @@ require_entitlement() {
 }
 require_entitlement "$APPEX" com.apple.security.app-sandbox
 require_entitlement "$APP/Contents/Resources/Applications/MixBar.app" com.apple.security.device.audio-input
+# MixBar's App Store edition is the same binary signed again for the sandbox. Check its
+# structure only: running an ad-hoc sandboxed copy here would create MixBar's container
+# and ask for audio access under a throwaway signature.
+sh -n "$PROJECT_DIR/MixBar/build-app-store.sh"
+MIXBAR_STORE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/mixbar-store.XXXXXX")
+"$PROJECT_DIR/MixBar/build-app-store.sh" --from "$APP/Contents/Resources/Applications/MixBar.app" --output "$MIXBAR_STORE_DIR" >/dev/null
+MIXBAR_STORE_APP="$MIXBAR_STORE_DIR/MixBar.app"
+codesign --verify --strict "$MIXBAR_STORE_APP"
+"$PROJECT_DIR/scripts/check-signing.sh" "$MIXBAR_STORE_APP"
+require_entitlement "$MIXBAR_STORE_APP" com.apple.security.app-sandbox
+require_entitlement "$MIXBAR_STORE_APP" com.apple.security.device.audio-input
+test "$(plutil -extract CFBundleIdentifier raw "$MIXBAR_STORE_APP/Contents/Info.plist")" = dev.blumhardt.mixbar
+test "$(plutil -extract LSMinimumSystemVersion raw "$MIXBAR_STORE_APP/Contents/Info.plist")" = 14.2
+test "$(plutil -extract LSApplicationCategoryType raw "$MIXBAR_STORE_APP/Contents/Info.plist")" = public.app-category.music
+if plutil -extract MacToolsSettingsProtocolVersion raw "$MIXBAR_STORE_APP/Contents/Info.plist" >/dev/null 2>&1; then
+    echo "MixBar's App Store copy still asks Mac Tools to manage it." >&2
+    exit 1
+fi
+rm -rf "$MIXBAR_STORE_DIR"
+# RightHere's App Store edition is the same two binaries signed again without the
+# extension's temporary exceptions. Check its structure only: running an ad-hoc sandboxed
+# copy here would create its containers and register a second Finder extension.
+sh -n "$PROJECT_DIR/RightHere/build-app-store.sh"
+RIGHTHERE_STORE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/righthere-store.XXXXXX")
+"$PROJECT_DIR/RightHere/build-app-store.sh" --from "$APP/Contents/Resources/Applications/RightHere.app" --output "$RIGHTHERE_STORE_DIR" >/dev/null
+RIGHTHERE_STORE_APP="$RIGHTHERE_STORE_DIR/RightHere.app"
+RIGHTHERE_STORE_APPEX="$RIGHTHERE_STORE_APP/Contents/PlugIns/RightHereFinder.appex"
+RIGHTHERE_STORE_GROUP=0000000000.dev.blumhardt.righthere
+codesign --verify --deep --strict "$RIGHTHERE_STORE_APP"
+codesign --verify --strict "$RIGHTHERE_STORE_APPEX"
+"$PROJECT_DIR/scripts/check-signing.sh" "$RIGHTHERE_STORE_APP" "$RIGHTHERE_STORE_APPEX"
+test "$(plutil -extract CFBundleIdentifier raw "$RIGHTHERE_STORE_APP/Contents/Info.plist")" = dev.blumhardt.righthere
+test "$(plutil -extract CFBundleIdentifier raw "$RIGHTHERE_STORE_APPEX/Contents/Info.plist")" = dev.blumhardt.righthere.finder
+test "$(plutil -extract LSApplicationCategoryType raw "$RIGHTHERE_STORE_APP/Contents/Info.plist")" = public.app-category.utilities
+for bundle in "$RIGHTHERE_STORE_APP" "$RIGHTHERE_STORE_APPEX"; do
+    require_entitlement "$bundle" com.apple.security.app-sandbox
+    require_entitlement "$bundle" com.apple.security.files.bookmarks.app-scope
+    # Both halves must name the same app group, in the Info.plist the code reads and in
+    # the signature the sandbox reads, or the extension never learns a folder.
+    test "$(plutil -extract RightHereAppGroup raw "$bundle/Contents/Info.plist")" = "$RIGHTHERE_STORE_GROUP"
+    entitlements=$(codesign --display --entitlements - --xml "$bundle" 2>/dev/null | plutil -convert json -o - - 2>/dev/null || true)
+    case "$entitlements" in
+        *"\"com.apple.security.application-groups\":[\"$RIGHTHERE_STORE_GROUP\"]"*) ;;
+        *) echo "$bundle is not in the app group $RIGHTHERE_STORE_GROUP." >&2; exit 1 ;;
+    esac
+    case "$entitlements" in
+        *temporary-exception*) echo "$bundle still carries a temporary exception entitlement." >&2; exit 1 ;;
+    esac
+done
+for key in MacToolsSettingsProtocolVersion LSUIElement; do
+    if plutil -extract "$key" raw "$RIGHTHERE_STORE_APP/Contents/Info.plist" >/dev/null 2>&1; then
+        echo "RightHere's App Store copy still has $key." >&2
+        exit 1
+    fi
+done
+# The copy Mac Tools ships must not name an app group: that key alone is what makes a store edition.
+if plutil -extract RightHereAppGroup raw "$APP/Contents/Resources/Applications/RightHere.app/Contents/Info.plist" >/dev/null 2>&1 \
+    || plutil -extract RightHereAppGroup raw "$APPEX/Contents/Info.plist" >/dev/null 2>&1; then
+    echo "The direct RightHere build must not name an app group." >&2
+    exit 1
+fi
+rm -rf "$RIGHTHERE_STORE_DIR"
+# StayLit's App Store edition is its own compile, without the display keys: they need a
+# private display interface and an event tap. Check the bundle's structure and what its
+# binary leaves out. The script already ran the bare binary's self-check; the sandboxed
+# bundle is not run here, which would create its container.
+sh -n "$PROJECT_DIR/StayLit/build-app-store.sh"
+STAYLIT_DIRECT_BINARY="$APP/Contents/Resources/Applications/StayLit.app/Contents/MacOS/StayLit"
+# The leave-out checks only mean something if they can fail: the direct build must trip
+# each one, or the names being looked for are the wrong names.
+for name in IOAVService DCPAVServiceProxy; do
+    LC_ALL=C grep -aF "$name" "$STAYLIT_DIRECT_BINARY" >/dev/null
+done
+STAYLIT_DIRECT_IMPORTS=$(nm -u "$STAYLIT_DIRECT_BINARY")
+for symbol in _CGEventTapCreate _AXIsProcessTrusted; do
+    case "$STAYLIT_DIRECT_IMPORTS" in
+        *"$symbol"*) ;;
+        *) echo "The direct StayLit build does not import $symbol, so the store check for it proves nothing." >&2; exit 1 ;;
+    esac
+done
+STAYLIT_STORE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/staylit-store.XXXXXX")
+"$PROJECT_DIR/StayLit/build-app-store.sh" --output "$STAYLIT_STORE_DIR" >/dev/null
+STAYLIT_STORE_APP="$STAYLIT_STORE_DIR/StayLit.app"
+STAYLIT_STORE_BINARY="$STAYLIT_STORE_APP/Contents/MacOS/StayLit"
+codesign --verify --strict "$STAYLIT_STORE_APP"
+"$PROJECT_DIR/scripts/check-signing.sh" "$STAYLIT_STORE_APP"
+require_entitlement "$STAYLIT_STORE_APP" com.apple.security.app-sandbox
+# The sandbox is the whole list: no files, network, devices, Apple Events or exceptions.
+staylit_entitlements=$(codesign --display --entitlements - --xml "$STAYLIT_STORE_APP" 2>/dev/null | plutil -convert json -o - - 2>/dev/null || true)
+test "$staylit_entitlements" = '{"com.apple.security.app-sandbox":true}'
+test "$(plutil -extract CFBundleIdentifier raw "$STAYLIT_STORE_APP/Contents/Info.plist")" = dev.blumhardt.staylit
+test "$(plutil -extract LSMinimumSystemVersion raw "$STAYLIT_STORE_APP/Contents/Info.plist")" = 14.0
+test "$(plutil -extract LSApplicationCategoryType raw "$STAYLIT_STORE_APP/Contents/Info.plist")" = public.app-category.utilities
+if plutil -extract MacToolsSettingsProtocolVersion raw "$STAYLIT_STORE_APP/Contents/Info.plist" >/dev/null 2>&1; then
+    echo "StayLit's App Store copy still asks Mac Tools to manage it." >&2
+    exit 1
+fi
+lipo "$STAYLIT_STORE_BINARY" -verify_arch arm64
+lipo "$STAYLIT_STORE_BINARY" -verify_arch x86_64
+for name in IOAVService DCPAVServiceProxy; do
+    if LC_ALL=C grep -aF "$name" "$STAYLIT_STORE_BINARY" >/dev/null; then
+        echo "StayLit's App Store binary names $name." >&2
+        exit 1
+    fi
+done
+STAYLIT_STORE_IMPORTS=$(nm -u "$STAYLIT_STORE_BINARY")
+for symbol in _CGEventTapCreate _AXIsProcessTrusted; do
+    case "$STAYLIT_STORE_IMPORTS" in
+        *"$symbol"*) echo "StayLit's App Store binary imports $symbol." >&2; exit 1 ;;
+    esac
+done
+rm -rf "$STAYLIT_STORE_DIR"
+# Latent's App Store edition is the same binary signed again for the App Sandbox, with
+# its Quick Look extension. Check its structure only: running an ad-hoc sandboxed copy
+# here would create its container and register a second Quick Look extension.
+sh -n "$PROJECT_DIR/Latent/build-app-store.sh"
+LATENT_DIRECT_APP="$APP/Contents/Resources/Applications/Latent.app"
+LATENT_STORE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/latent-store.XXXXXX")
+"$PROJECT_DIR/Latent/build-app-store.sh" --from "$LATENT_DIRECT_APP" --output "$LATENT_STORE_DIR/out" >/dev/null
+LATENT_STORE_APP="$LATENT_STORE_DIR/out/Latent.app"
+LATENT_STORE_APPEX="$LATENT_STORE_APP/Contents/PlugIns/LatentPreview.appex"
+codesign --verify --deep --strict "$LATENT_STORE_APP"
+codesign --verify --strict "$LATENT_STORE_APPEX"
+"$PROJECT_DIR/scripts/check-signing.sh" "$LATENT_STORE_APP" "$LATENT_STORE_APPEX"
+test "$(plutil -extract CFBundleIdentifier raw "$LATENT_STORE_APP/Contents/Info.plist")" = dev.blumhardt.latent
+test "$(plutil -extract CFBundleIdentifier raw "$LATENT_STORE_APPEX/Contents/Info.plist")" = dev.blumhardt.latent.preview
+test "$(plutil -extract LSApplicationCategoryType raw "$LATENT_STORE_APP/Contents/Info.plist")" = public.app-category.photography
+lipo "$LATENT_STORE_APP/Contents/MacOS/Latent" -verify_arch arm64
+for entitlement in app-sandbox files.user-selected.read-write files.bookmarks.app-scope network.server network.client; do
+    require_entitlement "$LATENT_STORE_APP" "com.apple.security.$entitlement"
+done
+# Those five and nothing else: a sixth entitlement is a new claim review has to accept.
+test "$(codesign --display --entitlements - --xml "$LATENT_STORE_APP" 2>/dev/null | plutil -convert xml1 -o - - | grep -c '<key>')" = 5
+require_entitlement "$LATENT_STORE_APPEX" com.apple.security.app-sandbox
+require_entitlement "$LATENT_STORE_APPEX" com.apple.security.files.user-selected.read-only
+test "$(codesign --display --entitlements - --xml "$LATENT_STORE_APPEX" 2>/dev/null | plutil -convert xml1 -o - - | grep -c '<key>')" = 2
+for resource in Models Tokenizer; do
+    test ! -e "$LATENT_STORE_APP/Contents/Resources/$resource"
+done
+# The sandbox is the store edition's only switch, so the copy Mac Tools ships must stay
+# outside it. This is also what shows the entitlement checks above can fail.
+case "$(codesign --display --entitlements - --xml "$LATENT_DIRECT_APP" 2>/dev/null | plutil -convert json -o - - 2>/dev/null || true)" in
+    *app-sandbox*) echo "The direct Latent build must not be sandboxed." >&2; exit 1 ;;
+esac
+# A build that carries model weights must be refused, and for that reason.
+mkdir "$LATENT_STORE_DIR/probe"
+ditto "$LATENT_DIRECT_APP" "$LATENT_STORE_DIR/probe/Latent.app"
+mkdir "$LATENT_STORE_DIR/probe/Latent.app/Contents/Resources/Models"
+if "$PROJECT_DIR/Latent/build-app-store.sh" --from "$LATENT_STORE_DIR/probe/Latent.app" --output "$LATENT_STORE_DIR/probe-out" >/dev/null 2>"$LATENT_STORE_DIR/probe.log"; then
+    echo "Latent's App Store script packaged a build that carries model weights." >&2
+    exit 1
+fi
+grep -F "bundles Models" "$LATENT_STORE_DIR/probe.log" >/dev/null
+rm -rf "$LATENT_STORE_DIR"
+# LinkRoutes' App Store edition is its own compile, without browser profiles, file rules
+# and the Mac Tools bridge: the sandbox drops the launch argument that selects a profile.
+# Check the bundle's structure and what its binary leaves out. The script already ran the
+# bare binary's self-check; the sandboxed bundle is not run here, which would create its
+# container.
+sh -n "$PROJECT_DIR/LinkRoutes/build-app-store.sh"
+LINKROUTES_DIRECT_APP="$APP/Contents/Resources/Applications/LinkRoutes.app"
+LINKROUTES_DIRECT_BINARY="$LINKROUTES_DIRECT_APP/Contents/MacOS/LinkRoutes"
+# The leave-out checks only mean something if they can fail: the direct build must trip
+# each one, or the text being looked for is the wrong text.
+for name in '--profile-directory=' 'BraveSoftware/Brave-Browser' 'mactools://app/linkRoutes'; do
+    if ! LC_ALL=C grep -aF -e "$name" "$LINKROUTES_DIRECT_BINARY" >/dev/null; then
+        echo "The direct LinkRoutes build does not hold $name, so the store check for it proves nothing." >&2
+        exit 1
+    fi
+done
+# The same goes for the file types: the direct copy must still declare them.
+plutil -extract CFBundleDocumentTypes xml1 -o - "$LINKROUTES_DIRECT_APP/Contents/Info.plist" >/dev/null
+LINKROUTES_STORE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/linkroutes-store.XXXXXX")
+"$PROJECT_DIR/LinkRoutes/build-app-store.sh" --output "$LINKROUTES_STORE_DIR" >/dev/null
+LINKROUTES_STORE_APP="$LINKROUTES_STORE_DIR/LinkRoutes.app"
+LINKROUTES_STORE_BINARY="$LINKROUTES_STORE_APP/Contents/MacOS/LinkRoutes"
+LINKROUTES_STORE_PLIST="$LINKROUTES_STORE_APP/Contents/Info.plist"
+codesign --verify --strict "$LINKROUTES_STORE_APP"
+"$PROJECT_DIR/scripts/check-signing.sh" "$LINKROUTES_STORE_APP"
+require_entitlement "$LINKROUTES_STORE_APP" com.apple.security.app-sandbox
+# The sandbox and nothing else: any other entitlement is a new claim review has to accept.
+linkroutes_entitlements=$(codesign --display --entitlements - --xml "$LINKROUTES_STORE_APP" 2>/dev/null | plutil -convert json -o - - 2>/dev/null || true)
+test "$linkroutes_entitlements" = '{"com.apple.security.app-sandbox":true}'
+test "$(plutil -extract CFBundleIdentifier raw "$LINKROUTES_STORE_PLIST")" = dev.blumhardt.linkroutes
+test "$(plutil -extract LSMinimumSystemVersion raw "$LINKROUTES_STORE_PLIST")" = 14.0
+test "$(plutil -extract LSApplicationCategoryType raw "$LINKROUTES_STORE_PLIST")" = public.app-category.utilities
+if plutil -extract MacToolsSettingsProtocolVersion raw "$LINKROUTES_STORE_PLIST" >/dev/null 2>&1; then
+    echo "LinkRoutes' App Store copy still asks Mac Tools to manage it." >&2
+    exit 1
+fi
+if plutil -extract CFBundleDocumentTypes xml1 -o - "$LINKROUTES_STORE_PLIST" >/dev/null 2>&1; then
+    echo "LinkRoutes' App Store copy still offers to open files." >&2
+    exit 1
+fi
+case "$(plutil -extract CFBundleURLTypes xml1 -o - "$LINKROUTES_STORE_PLIST")" in
+    *'<string>http</string>'*'<string>https</string>'*) ;;
+    *) echo "LinkRoutes' App Store copy does not declare the web link schemes." >&2; exit 1 ;;
+esac
+lipo "$LINKROUTES_STORE_BINARY" -verify_arch arm64
+lipo "$LINKROUTES_STORE_BINARY" -verify_arch x86_64
+for name in '--profile-directory=' 'BraveSoftware/Brave-Browser' 'mactools://app/linkRoutes'; do
+    if LC_ALL=C grep -aF -e "$name" "$LINKROUTES_STORE_BINARY" >/dev/null; then
+        echo "LinkRoutes' App Store binary holds $name." >&2
+        exit 1
+    fi
+done
+rm -rf "$LINKROUTES_STORE_DIR"
 # Latent's model weights are third-party and user-installed; Mac Tools must never redistribute them.
 for resource in Models Tokenizer; do
     test ! -e "$APP/Contents/Resources/Applications/Latent.app/Contents/Resources/$resource"
@@ -114,4 +321,21 @@ trap 'exit 143' TERM
 ditto -x -k "$ARCHIVE" "$QA_DIR"
 codesign --verify --deep --strict "$QA_DIR/Mac Tools.app"
 python3 "$PROJECT_DIR/scripts/compare-bundles.py" "$APP" "$QA_DIR/Mac Tools.app"
+# ScreenWren's App Store edition is the same binaries signed again for the sandbox.
+# Check its structure in scratch space only: running an ad-hoc sandboxed copy here
+# would create ScreenWren's container under a throwaway signature.
+"$PROJECT_DIR/ScreenWren/build-app-store.sh" --from "$APP/Contents/Resources/Applications/ScreenWren.app" --output "$QA_DIR/app-store" >/dev/null
+STORE_APP="$QA_DIR/app-store/ScreenWren.app"
+STORE_HELPER="$STORE_APP/Contents/Library/LoginItems/ScreenWrenLoginItem.app"
+codesign --verify --deep --strict "$STORE_APP"
+"$PROJECT_DIR/scripts/check-signing.sh" "$STORE_APP" "$STORE_HELPER"
+require_entitlement "$STORE_APP" com.apple.security.app-sandbox
+require_entitlement "$STORE_HELPER" com.apple.security.app-sandbox
+test "$(plutil -extract CFBundleIdentifier raw "$STORE_APP/Contents/Info.plist")" = dev.blumhardt.screenwren
+test "$(plutil -extract CFBundleIdentifier raw "$STORE_HELPER/Contents/Info.plist")" = dev.blumhardt.screenwren.LoginItem
+test "$(plutil -extract LSApplicationCategoryType raw "$STORE_APP/Contents/Info.plist")" = public.app-category.utilities
+if plutil -extract MacToolsSettingsProtocolVersion raw "$STORE_APP/Contents/Info.plist" >/dev/null 2>&1; then
+    echo "ScreenWren's App Store copy still asks Mac Tools to manage it." >&2
+    exit 1
+fi
 echo "Mac Tools verification passed."

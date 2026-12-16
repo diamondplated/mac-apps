@@ -35,6 +35,15 @@ public final class AppState {
     /// SSE, so the banner IS the notification — an open that fails without setting this is a
     /// silent failure, and the user's click just does nothing.
     public var banner: String?
+    /// One sentence about something that WORKED and is worth saying: a refresh that found nothing
+    /// new, an export that landed, a copy that started. Drawn in the info tint.
+    ///
+    /// 🔴 A second slot rather than a second use of `banner`, and that is the fix, not a nicety.
+    /// These sentences used to go through `banner`, which `BannerStack` draws as the red error
+    /// row — so "sales: now reading from source" looked exactly like a failure, and a real failure
+    /// stayed on screen under every later success because nothing but its Dismiss button ever
+    /// cleared it. `beginAction()` is what clears both now.
+    public var notice: String?
     /// The column the inspector's Column tab is about.
     ///
     /// Here rather than as `@State` inside `InspectorView` because the two things that set it are
@@ -64,6 +73,36 @@ public final class AppState {
     }
 
     public var active: SiftEngine.Table? { tables.first { $0.name == activeName } }
+
+    // MARK: - what the banner slots are told
+
+    /// The user asked for something new, so whatever the last thing said is no longer about what
+    /// they are looking at. Called first by every method here that is one user gesture.
+    ///
+    /// At the START of the gesture and not on its success, because a gesture can be several opens:
+    /// drop a bad file and a good one together and the good one succeeding must not wipe the
+    /// sentence about the bad one.
+    private func beginAction() {
+        banner = nil
+        notice = nil
+    }
+
+    /// Something worked and has a sentence to show for it. An error still on screen is about an
+    /// earlier attempt, so it goes.
+    public func announce(_ sentence: String) {
+        banner = nil
+        notice = sentence
+    }
+
+    /// Something failed. The views' error callbacks land here.
+    public func fail(_ sentence: String) {
+        notice = nil
+        banner = sentence
+    }
+
+    /// Something worked and has nothing to say: a filter applied, a sort, a query that ran. The
+    /// error from the attempt before it is stale, and this is what takes it down.
+    public func succeeded() { banner = nil }
 
     /// 🔴 `nullPadding`/`skipPreamble` are threaded through, and until 2026-08-13 they were not.
     /// `Session.openPath` has carried both since it was written, the `sift` CLI has had both
@@ -104,6 +143,7 @@ public final class AppState {
 
     func approveExtensionDownload(_ id: UUID) async {
         guard !downloadingExtension, let prompt = extensionPrompts.first, prompt.id == id else { return }
+        beginAction()
         downloadingExtension = true
         defer { downloadingExtension = false }
         do {
@@ -141,6 +181,7 @@ public final class AppState {
     /// applies to a workbook — re-opening one without its sheet lands on whichever sheet
     /// `buildSource` auto-picks and serves a different sheet's rows under the same name.
     public func reopen(_ table: SiftEngine.Table, with fix: ReopenFix) async {
+        beginAction()
         // 🔴 Before the close, which is the whole point. `spec.key.path` for a remote source is the
         // SANITIZED URL, so re-opening a signed one is an anonymous request — and this method closes
         // first, so without the guard the button that promises to recover the columns takes the tab
@@ -175,6 +216,7 @@ public final class AppState {
     ///
     /// `models[name]` is cleared only on success, so a refused close keeps its page cache.
     public func close(_ name: String) async {
+        beginAction()
         let wasActive = activeName
         let wasShowing = modalSheet
         tables.removeAll { $0.name == name }
@@ -394,11 +436,28 @@ public final class AppState {
     /// saved-connection list are about the app rather than about anything open, so there is no state
     /// in which this screen has nothing to say — and the one it has most to say in (remote off,
     /// nothing saved) is exactly the state a guard would refuse to open it in.
-    public func presentConnections() { modalSheet = .connections }
+    public func presentConnections() {
+        guard offersRemoteSources else { return }
+        modalSheet = .connections
+    }
+
+    /// Whether this copy of Sift has anything remote to offer: the Connections screen, its sidebar
+    /// button, and File > Open Location…. False in the Mac App Store edition, which opens files on
+    /// this Mac only (`Distribution`). The menu bar and the sidebar both read this one answer, so
+    /// neither can show a way in that the other has taken away.
+    public var offersRemoteSources: Bool { session.distribution.reachesNetwork }
 
     /// File > Open Location…. Like Connections it is about the app, not about an open table, so it
     /// has no guard.
-    public func presentOpenLocation() { modalSheet = .openLocation }
+    ///
+    /// Not offered in the store edition, for two reasons that each suffice: a URL typed there is
+    /// refused, and a PATH typed there is one the sandbox never granted, so the read fails with a
+    /// permission error for a file that plainly exists. Files come in through the open panel, a
+    /// drop, or Finder, each of which carries the grant with it.
+    public func presentOpenLocation() {
+        guard offersRemoteSources else { return }
+        modalSheet = .openLocation
+    }
 
     // MARK: - copy as code
 
@@ -421,6 +480,7 @@ public final class AppState {
     /// a failure is the engine's own sentence on the banner.
     public func copySnippet(_ dialect: SnippetDialect) async {
         guard let name = activeName, canCopySnippet else { return }
+        beginAction()
         do {
             let code = try await session.snippet(name, dialect: dialect.rawValue)
             NSPasteboard.general.clearContents()
@@ -458,10 +518,12 @@ public final class AppState {
     /// either way rather than only on `.refetched`: the mirror sync is what the poll loop does
     /// anyway, and a branch here would be a second copy of the engine's decision.
     public func refreshRemote(_ name: String) async {
+        beginAction()
         do {
             let outcome = try await session.refreshRemote(name)
             await refresh()
-            banner = refreshOutcomeText(table: name, outcome)
+            // The outcome is news, not a failure: `notice`, so it is not drawn in the error red.
+            notice = refreshOutcomeText(table: name, outcome)
         } catch {
             banner = error.localizedDescription
         }
@@ -481,6 +543,7 @@ public final class AppState {
     /// cache's hashed filename — which would open a second table pointing at a file the startup
     /// sweep collects.
     public func openSheet(of table: SiftEngine.Table, sheet: String) async {
+        beginAction()
         if let refusal = signedReopenRefusal(table) {
             banner = refusal
             return
@@ -495,7 +558,9 @@ public final class AppState {
     /// sentence names what actually happened instead of pretending the click worked.
     public func cancelStaging(_ jobID: String) async {
         if await !session.cancel(jobID) {
-            banner = "That copy had already finished — nothing left to cancel."
+            // Nothing went wrong, so this is a notice and not the red row: the copy the user
+            // wanted gone had simply finished first.
+            announce("That copy had already finished — nothing left to cancel.")
         }
     }
 
@@ -520,16 +585,25 @@ public final class AppState {
     /// pile of workbooks in one go ever becomes a real request, queue them here — the banner is the
     /// place that will have to change.
     public func open(paths: [String]) async {
+        beginAction()
         var workbooks: [String] = []
         for path in paths {
-            if needsSheetPicker(path) { workbooks.append(path) } else { await open(path: path) }
+            // The store edition cannot read a workbook at all (`Distribution`), so it does not ask
+            // which sheet: the picker would list the sheets, take an answer, and only then be
+            // refused. Sent straight to the engine, the workbook gets the refusal sentence at once.
+            if needsSheetPicker(path), session.distribution.downloadsExtensions {
+                workbooks.append(path)
+            } else {
+                await open(path: path)
+            }
         }
         guard let first = workbooks.first else { return }
         modalSheet = .workbook(path: first)
         if workbooks.count > 1 {
-            banner =
-                "Opened the sheet picker for \((first as NSString).lastPathComponent). "
-                + "Open the other \(workbooks.count - 1) workbook(s) one at a time."
+            // `notice` directly rather than `announce`: an ordinary file in the same batch may
+            // have failed a moment ago, and its sentence has to stay.
+            notice = workbookQueueNotice(
+                first: (first as NSString).lastPathComponent, others: workbooks.count - 1)
         }
     }
 
@@ -556,6 +630,17 @@ public func rowSummaryText(_ table: SiftEngine.Table) -> String {
     var summary = "\(rowText(table)) · \(table.spec.columns.count) cols"
     if table.badRows > 0 { summary += " · \(groupDigits(String(table.badRows))) dropped" }
     return summary
+}
+
+/// What a batch carrying several workbooks says about the ones it did not open.
+///
+/// A function so the plural is tested: this sentence used to end "workbook(s)", which is the app
+/// declining to count to two.
+public func workbookQueueNotice(first: String, others: Int) -> String {
+    "Opened the sheet picker for \(first). "
+        + (others == 1
+            ? "Open the other workbook on its own afterwards."
+            : "Open the other \(others) workbooks one at a time.")
 }
 
 /// Whether a path goes to the sheet picker instead of straight to `open(path:)`.
@@ -618,6 +703,31 @@ public func needsSheetPicker(_ path: String) -> Bool {
 /// thing that was refused.
 public func openArguments(_ urls: [URL]) -> [String] {
     urls.map { $0.isFileURL ? $0.path : $0.absoluteString }
+}
+
+/// The line under the Open button that says what can be opened, for this copy of Sift.
+///
+/// The store edition names only what it can read. Listing Excel and Delta there would be an
+/// invitation to try the two things it is certain to refuse.
+public func openableFormatsLine(_ distribution: Distribution) -> String {
+    distribution.downloadsExtensions
+        ? "CSV, Parquet, JSON, Excel, Delta, or a folder"
+        : "CSV, Parquet, JSON, or a folder"
+}
+
+/// The Export button's tooltip, for this copy of Sift. Same rule: the store edition cannot write
+/// a workbook (`availableExportFormats`), so its tooltip does not offer one.
+public func exportToolbarHelp(_ distribution: Distribution) -> String {
+    distribution.downloadsExtensions
+        ? "Write the open table out as CSV, Parquet, JSON or XLSX"
+        : "Write the open table out as CSV, Parquet or JSON"
+}
+
+/// The open panel's one line of guidance, for this copy of Sift. Same rule as above.
+public func openPanelMessage(_ distribution: Distribution) -> String {
+    distribution.downloadsExtensions
+        ? "Pick files, a folder of parquet, or a Delta table"
+        : "Pick files, or a folder of parquet"
 }
 
 /// Which of them belong in File > Open Recent: the file URLs, and nothing else.

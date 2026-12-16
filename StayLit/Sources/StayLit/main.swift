@@ -4,7 +4,13 @@ import ServiceManagement
 import StayLitCore
 
 if CommandLine.arguments.dropFirst().first == "--mac-tools-settings" {
+    #if STAYLIT_STORE
+    // The App Store edition keeps its settings in its own window and container.
+    FileHandle.standardError.write(Data("StayLit settings: this copy manages its own settings.\n".utf8))
+    exit(EXIT_FAILURE)
+    #else
     exit(Preferences.runCommand(Array(CommandLine.arguments.dropFirst())))
+    #endif
 }
 if CommandLine.arguments.contains("--self-check") {
     /// Counts takes and releases without touching IOKit.
@@ -30,6 +36,8 @@ if CommandLine.arguments.contains("--self-check") {
     let dell = DisplayInfo(id: 3, name: "External", isBuiltin: false, vendor: 0x10AC, brightness: DDC.Value(current: 50, maximum: 100))
     let builtIn = DisplayInfo(id: 1, name: "Built-in", isBuiltin: true, vendor: DisplayInfo.appleVendor)
     var limiter = WriteLimiter(interval: 0.06)
+    var displayKeysOn = StayLitSettings()
+    displayKeysOn.brightnessKeysControlDisplays = true
     guard heldWhileRunning == 1, power.held == 0, cut, !timed.shouldBeAwake(at: now),
           AwakeSentence.sentence(for: .timed(until: now.addingTimeInterval(42 * 60)), now: now) == "Awake for 42 more minutes",
           AwakeSentence.sentence(for: .apps(["Xcode"]), now: now) == "Awake while Xcode is running",
@@ -43,34 +51,36 @@ if CommandLine.arguments.contains("--self-check") {
           MediaKeyEvent(subtype: 8, data1: 2 << 16 | 0x0A << 8)?.key == .brightnessUp,
           (try? SettingsPatch(data: Data("{\"awakeReason\":\"x\"}".utf8))) == nil,
           (try? SettingsPatch(data: Data("{\"keepAwake\":1}".utf8))) == nil,
-          (try? SettingsPatch(data: Data("{\"keepAwake\":true,\"keepAwakeApps\":[\"com.apple.dt.Xcode\"],\"keepsDisplayAwake\":false,\"brightnessKeysControlDisplays\":false,\"volumeKeysControlDisplays\":false}".utf8))) != nil
+          displayKeysOn.limited(to: .direct).wantsKeyTap, !displayKeysOn.limited(to: .store).wantsKeyTap,
+          (try? SettingsPatch(data: Data("{\"volumeKeysControlDisplays\":true}".utf8), edition: .store)) == nil,
+          (try? SettingsPatch(data: Data("{\"keepsDisplayAwake\":true}".utf8), edition: .store)) != nil,
+          (try? SettingsPatch(data: Data("{\"keepAwake\":true,\"keepAwakeApps\":[\"com.apple.dt.Xcode\"],\"keepsDisplayAwake\":false,\"brightnessKeysControlDisplays\":false,\"volumeKeysControlDisplays\":false}".utf8), edition: .direct)) != nil
     else { exit(1) }
+    #if !STAYLIT_STORE
     print("Display control interface: \(DDCChannel.isAvailable ? "available" : "unavailable").")
-    print("StayLit self-check passed (no power assertion, event tap, display access or permission prompts).")
+    #endif
+    // The edition comes from the core library, so this line also shows which way it was compiled.
+    print(Edition.current.hasDisplayKeys
+          ? "StayLit self-check passed (no power assertion, event tap, display access or permission prompts)."
+          : "StayLit self-check passed (App Store edition, keep-awake only: no power assertion or permission prompts).")
     exit(0)
 }
 
 @MainActor
 final class AppModel {
     let preferences = Preferences()
-    let displays = DisplayController()
-    let audio = AudioOutputMonitor()
-    let tap = MediaKeyTap()
-    let indicator = IndicatorPanel()
+    private let displayKeys = DisplayKeys()
     private let keeper = AssertionKeeper(service: IOKitPowerService())
     private let powerMonitor = PowerSourceMonitor()
     private(set) var settings = StayLitSettings()
     private(set) var state = KeepAwakeState()
     private(set) var chosenDuration: TimeInterval?
-    private(set) var accessible = false
     private var observers: [NSObjectProtocol] = []
     private var deadline: Timer?
-    private var accessPoll: Timer?
     private var runningObservation: NSKeyValueObservation?
-    private var screenChange: DispatchWorkItem?
     var didChange: (() -> Void)?
 
-    var needsAccess: Bool { settings.wantsKeyTap && !accessible }
+    var needsAccess: Bool { displayKeys.needsAccess }
 
     init() {
         syncRunningApps()
@@ -83,40 +93,30 @@ final class AppModel {
         observers.append(workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.evaluate() }
         })
-        observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.screensChanged() }
-        })
-        let center = DistributedNotificationCenter.default()
-        observers.append(center.addObserver(forName: Preferences.statusRequest, object: Preferences.identifier, queue: .main) { [weak self] notification in
-            guard let token = notification.userInfo?["token"] as? String else { return }
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                var info: [String: Any] = ["pid": ProcessInfo.processInfo.processIdentifier,
-                                           "permissions": ["accessibility": AXIsProcessTrusted()],
-                                           "externalDisplays": self.displays.externalDisplays]
-                if let sentence = self.sentence { info["awakeReason"] = sentence }
-                center.postNotificationName(Preferences.statusReply, object: token, userInfo: info, deliverImmediately: true)
-            }
-        })
-        observers.append(center.addObserver(forName: Preferences.changed, object: Preferences.identifier, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reload() }
-        })
+        // Mac Tools asks the running app for its live state and tells it when a setting
+        // changed. The App Store edition has no manager: nothing to answer or to hear.
+        if Edition.current.usesMacTools {
+            let center = DistributedNotificationCenter.default()
+            observers.append(center.addObserver(forName: Preferences.statusRequest, object: Preferences.identifier, queue: .main) { [weak self] notification in
+                guard let token = notification.userInfo?["token"] as? String else { return }
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    var info: [String: Any] = ["pid": ProcessInfo.processInfo.processIdentifier]
+                    info.merge(self.displayKeys.bridgeStatus) { _, new in new }
+                    if let sentence = self.sentence { info["awakeReason"] = sentence }
+                    center.postNotificationName(Preferences.statusReply, object: token, userInfo: info, deliverImmediately: true)
+                }
+            })
+            observers.append(center.addObserver(forName: Preferences.changed, object: Preferences.identifier, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.reload() }
+            })
+        }
         powerMonitor.onChange = { [weak self] in MainActor.assumeIsolated { self?.evaluate() } }
         powerMonitor.start()
-        displays.didChange = { [weak self] in MainActor.assumeIsolated { self?.didChange?() } }
-        audio.onChange = { [weak self] in MainActor.assumeIsolated { self?.didChange?() } }
-        tap.decide = { [weak self] key in
-            MainActor.assumeIsolated {
-                guard let self else { return .pass }
-                let volumeDisplay = VolumeTarget.resolve(output: self.audio.output, displays: self.displays.displays)
-                return KeyRouter.decide(key, pointerDisplay: self.displays.pointerDisplay(), volumeDisplay: volumeDisplay, displays: self.displays.displays,
-                                        brightnessOn: self.settings.brightnessKeysControlDisplays, volumeOn: self.settings.volumeKeysControlDisplays)
-            }
-        }
-        tap.perform = { [weak self] claim in MainActor.assumeIsolated { self?.perform(claim) } }
-        tap.didChange = { [weak self] in MainActor.assumeIsolated { self?.didChange?() } }
+        displayKeys.didChange = { [weak self] in MainActor.assumeIsolated { self?.didChange?() } }
+        displayKeys.accessChanged = { [weak self] in MainActor.assumeIsolated { self?.reload() } }
         reload()
-        refreshDisplays()
+        displayKeys.refreshDisplays()
     }
 
     /// The sentence the menu's first line and the bridge's `awakeReason` share.
@@ -130,22 +130,8 @@ final class AppModel {
         if settings.keepAwake && !state.manual { state.turnOnManually(); chosenDuration = nil }
         if !settings.keepAwake && state.manual { state.manual = false }
         state.apps = settings.keepAwakeApps
-        accessible = AXIsProcessTrusted()
-        tap.setWanted(settings.wantsKeyTap)
-        if settings.volumeKeysControlDisplays { audio.start() } else { audio.stop() }
-        if settings.wantsKeyTap && displays.needsProbe { displays.refresh(probe: true) }
-        updateAccessPoll()
+        displayKeys.apply(settings)
         evaluate()
-    }
-
-    private func refreshDisplays() { displays.refresh(probe: settings.wantsKeyTap) }
-
-    /// Displays arrive in bursts when one connects; list them once the burst settles.
-    private func screensChanged() {
-        screenChange?.cancel()
-        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.refreshDisplays() } }
-        screenChange = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
     }
 
     private func syncRunningApps() {
@@ -172,36 +158,6 @@ final class AppModel {
             deadline = timer
         }
         didChange?()
-    }
-
-    /// Accessibility changes post no notification, so poll while a display-key switch is on:
-    /// to install the tap once access is granted, and to remove it if access is revoked.
-    private func updateAccessPoll() {
-        if settings.wantsKeyTap, accessPoll == nil {
-            accessPoll = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    guard let self, AXIsProcessTrusted() != self.accessible else { return }
-                    self.reload()
-                }
-            }
-        } else if !settings.wantsKeyTap, let accessPoll {
-            accessPoll.invalidate(); self.accessPoll = nil
-        }
-    }
-
-    private func perform(_ claim: KeyClaim) {
-        let model: IndicatorModel?
-        let target: UInt32
-        switch claim {
-        case .pass: return
-        case .brightness(let display, let up): model = displays.adjustBrightness(display, up: up); target = display
-        case .volume(let display, let up): model = displays.adjustVolume(display, up: up); target = display
-        case .mute(let display): model = displays.adjustVolume(display, up: nil); target = display
-        }
-        // Brightness shows on the display that changed; volume on the display under the pointer.
-        let shownOn: UInt32
-        if case .brightness = claim { shownOn = target } else { shownOn = displays.pointerDisplay()?.id ?? target }
-        if let model { indicator.show(model, on: shownOn) }
     }
 
     // MARK: Menu actions
@@ -242,22 +198,22 @@ final class AppModel {
         } catch { NSLog("StayLit could not save \(key): \(error.localizedDescription)") }
     }
 
-    func requestAccess() {
-        // Native requests are restricted to this explicit user action.
-        if !AXIsProcessTrusted() {
-            _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
-        }
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") { NSWorkspace.shared.open(url) }
+    /// A change from the App Store edition's own settings window: the same validated
+    /// patch the bridge takes, applied at once. A refused change throws and writes nothing.
+    func applyOwnSettings(_ values: [String: Any]) throws {
+        let data = try JSONSerialization.data(withJSONObject: values)
+        try preferences.apply(SettingsPatch(data: data))
+        reload()
     }
+
+    func requestAccess() { displayKeys.requestAccess() }
 
     /// Quitting releases everything.
     func stop() {
         deadline?.invalidate()
-        accessPoll?.invalidate()
         runningObservation = nil
         keeper.releaseAll()
-        tap.remove()
-        audio.stop()
+        displayKeys.stop()
         powerMonitor.stop()
     }
 }
@@ -269,6 +225,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var item: NSStatusItem!
     private var alertShowing = false
     private var frontmost: NSRunningApplication?
+    private var settingsWindow: SettingsWindowController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         model = AppModel()
@@ -277,7 +234,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         item.menu = menu
         rebuildMenu(menu)
-        model.didChange = { [weak self] in self?.updateIcon() }
+        model.didChange = { [weak self] in
+            self?.updateIcon()
+            self?.settingsWindow?.refresh(system: false)
+        }
         updateIcon()
         offerSetupOnFirstLaunch()
     }
@@ -356,7 +316,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Opens StayLit's page in Mac Tools. Older managers do not answer the
     /// page URL, so fall back to opening the manager, then to an install alert.
+    /// The App Store edition opens its own window instead.
     @objc func openSettings() {
+        if Edition.current == .store { return showOwnSettings() }
         guard let page = URL(string: "mactools://app/stayLit") else { return }
         NSWorkspace.shared.open(page, configuration: NSWorkspace.OpenConfiguration()) { [weak self] _, error in
             guard error != nil else { return }
@@ -371,6 +333,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    private func showOwnSettings() {
+        if settingsWindow == nil { settingsWindow = SettingsWindowController(app: model) }
+        settingsWindow?.show()
+    }
+
     private func showInstallAlert() {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
@@ -383,7 +350,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// display-key switch is waiting for it, and do nothing otherwise.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         model.reload()
-        offerSetup()
+        // The App Store edition has no manager with an Open button: opening it again shows its settings.
+        if Edition.current == .store { showOwnSettings() } else { offerSetup() }
         return false
     }
 
@@ -404,10 +372,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Once ever, so an update relaunch or a login launch never nags.
     private func offerSetupOnFirstLaunch() {
         let defaults = UserDefaults.standard
-        let offer = SetupOffer.shouldOffer(alreadyOffered: defaults.bool(forKey: "hasOfferedSetup"),
-                                           launchedAsLoginItem: launchedAsLoginItem, needsAccess: model.needsAccess)
+        let alreadyOffered = defaults.bool(forKey: "hasOfferedSetup")
         defaults.set(true, forKey: "hasOfferedSetup")
-        if offer { offerSetup() }
+        if Edition.current == .store {
+            // Nothing to set up, but a menu bar app shows nothing when it opens: show where it lives, once.
+            if SetupOffer.shouldShowSettings(alreadyShown: alreadyOffered, launchedAsLoginItem: launchedAsLoginItem) { showOwnSettings() }
+            return
+        }
+        if SetupOffer.shouldOffer(alreadyOffered: alreadyOffered, launchedAsLoginItem: launchedAsLoginItem, needsAccess: model.needsAccess) { offerSetup() }
     }
 
     private var launchedAsLoginItem: Bool {

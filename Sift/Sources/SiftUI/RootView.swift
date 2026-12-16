@@ -35,9 +35,13 @@ public struct RootView: View {
                     // separate strips.
                     VStack(spacing: 0) {
                         BannerStack(state: state)
-                        FilterBar(model: model, showSQL: $showSQL) { state.banner = $0 }
+                        FilterBar(
+                            model: model, showSQL: $showSQL, onError: { state.fail($0) },
+                            onSuccess: { state.succeeded() })
                         if showSQL {
-                            SQLConsole(model: model) { state.banner = $0 }
+                            SQLConsole(
+                                model: model, onError: { state.fail($0) },
+                                onSuccess: { state.succeeded() })
                                 .transition(.opacity.combined(with: .move(edge: .top)))
                         }
                     }
@@ -52,10 +56,12 @@ public struct RootView: View {
                             state.inspectorVisible = true
                         },
                         onCopyAs: { dialect in Task { await state.copySnippet(dialect) } },
-                        onError: { state.banner = $0 })
+                        onError: { state.fail($0) },
+                        onSuccess: { state.succeeded() })
                 } else {
                     BannerStack(state: state)
-                    NothingOpenYet(onOpen: onOpen)
+                    NothingOpenYet(
+                        formats: openableFormatsLine(state.session.distribution), onOpen: onOpen)
                 }
             }
             .overlay(alignment: .bottom) {
@@ -129,7 +135,9 @@ public struct RootView: View {
             switch which {
             case .export(let name):
                 if let t = state.tables.first(where: { $0.name == name }) {
-                    ExportSheet(session: state.session, table: t) { state.banner = $0 }
+                    // The sentence is "Wrote 1.5 MB to …": a success, so it is announced as a
+                    // notice. It used to be handed to the error slot and drawn in red.
+                    ExportSheet(session: state.session, table: t) { state.announce($0) }
                 } else {
                     SheetSubjectGone()
                 }
@@ -212,7 +220,7 @@ public struct RootView: View {
                 Label("Export", systemImage: ToolbarSymbol.export)
             }
             .disabled(!state.canExport)
-            .help("Write the open table out as CSV, Parquet, JSON or XLSX")
+            .help(exportToolbarHelp(state.session.distribution))
         }
         ToolbarItem(placement: .primaryAction) {
             Button { state.presentStaged() } label: {
@@ -306,6 +314,7 @@ private struct TableGrid: View {
     let onFilterColumn: (String) -> Void
     let onCopyAs: (SnippetDialect) -> Void
     let onError: (String) -> Void
+    let onSuccess: () -> Void
 
     private var state: GridState {
         gridState(
@@ -317,7 +326,7 @@ private struct TableGrid: View {
         Group {
             switch state {
             case .noColumns:
-                Text("No columns.")
+                Text("This table has no columns to show.")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .noRows, .rows:
@@ -331,14 +340,17 @@ private struct TableGrid: View {
                 // place that error can go.
                 TableGridView(
                     model: model, onColumnSelected: onColumnSelected, onError: onError,
-                    onFilterColumn: onFilterColumn, onCopyAs: onCopyAs)
+                    onFilterColumn: onFilterColumn, onCopyAs: onCopyAs, onSuccess: onSuccess)
                     .id(model.name)
                     // The "no rows match" state deliberately does NOT cover the header —
                     // so the header, and the filters that emptied the grid, stay
                     // there to be undone. Opaque, so no stale rows show behind it.
                     .overlay(alignment: .top) {
                         if state == .noRows {
-                            Text("No rows match the current filters.")
+                            Text(
+                                emptyGridText(
+                                    filtered: !model.table.qspec.filters.isEmpty,
+                                    sqlMode: model.table.sqlMode))
                                 .foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                                 .background(.background)
@@ -368,6 +380,7 @@ private let gridHeaderInset: CGFloat = 40
 
 /// The no-file-open state: the app icon, a name, one line, and the Open button.
 private struct NothingOpenYet: View {
+    let formats: String
     let onOpen: () -> Void
 
     var body: some View {
@@ -384,7 +397,7 @@ private struct NothingOpenYet: View {
                 .controlSize(.large)
                 .buttonStyle(.borderedProminent)
                 .padding(.top, 6)
-            Text("CSV, Parquet, JSON, Excel, Delta, or a folder")
+            Text(formats)
                 .font(.siftCaption)
                 .foregroundStyle(.tertiary)
         }

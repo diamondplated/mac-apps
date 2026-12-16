@@ -62,6 +62,9 @@ extension AppState {
     ///   non-recursively).
     @discardableResult
     func loadFolder(_ url: URL, setAsAnchor: Bool = true, recursive: Bool = false) async -> Bool {
+        // Mac App Store edition only: ask before anything else changes, so a
+        // cancelled prompt leaves the current folder exactly as it was.
+        guard let url = sandboxReadableURL(for: url) else { return false }
         // Finish the latest in-memory culling snapshot before a same-folder
         // reload or folder switch can replace the keymap from disk. The writer
         // serializes this lifecycle flush with already queued background saves.
@@ -148,7 +151,7 @@ extension AppState {
             } catch {
                 guard generation == scanGeneration else { return false }
                 archiveExtractionTask = nil
-                lastError = "\(error)"
+                lastError = Self.archiveFailureMessage(for: error, sandboxed: AppSandbox.isActive)
                 isBrowsingArchive = false
                 archiveSourceURL = nil
                 folder = nil
@@ -322,6 +325,43 @@ extension AppState {
         }
         scanTask?.cancel()
         loadPhase = nil
+    }
+
+    // MARK: - App Sandbox
+
+    /// The Mac App Store edition can only read what the user handed it: the
+    /// folder from the Open panel, a drop, Finder, or a remembered recent. A
+    /// photo opened by itself, or Go Up, asks for a folder it was never given,
+    /// and the system's Open panel is the one way to get it. Returns the URL to
+    /// load, or nil when the user declined. The direct build returns `url`
+    /// untouched and never shows a panel.
+    func sandboxReadableURL(for url: URL) -> URL? {
+        guard AppSandbox.isActive else { return url }
+        guard !FileManager.default.isReadableFile(atPath: url.path) else { return url }
+        let wantsArchive = ArchiveExtractor.isArchive(url)
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = wantsArchive
+        panel.canChooseDirectories = !wantsArchive
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = wantsArchive ? url.deletingLastPathComponent() : url
+        panel.prompt = "Allow"
+        panel.title = "Allow Access"
+        panel.message = "macOS asks before an app from the App Store reads a \(wantsArchive ? "file" : "folder"). "
+            + "Choose \u{201C}\(url.lastPathComponent)\u{201D} to open it."
+        guard panel.runModal() == .OK, let granted = panel.url else { return nil }
+        // Choosing the folder itself or one that contains it covers the
+        // request. Anything else is what the user chose to open instead.
+        return Self.isSameOrDescendant(url, of: granted) ? url : granted
+    }
+
+    /// RAR and 7z need a tool from outside the system, which the sandboxed
+    /// edition does not run; its message must not tell the user to install one.
+    static func archiveFailureMessage(for error: Error, sandboxed: Bool) -> String {
+        if sandboxed, let archiveError = error as? ArchiveError,
+           case .toolMissingHomebrew = archiveError {
+            return "The Mac App Store edition opens .zip and .tar archives. RAR and 7z archives are not supported."
+        }
+        return "\(error)"
     }
 
     /// Navigate to the parent of the current folder. Re-roots the folder

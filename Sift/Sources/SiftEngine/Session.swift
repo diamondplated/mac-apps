@@ -266,6 +266,9 @@ public actor Session {
     /// The config as it stands on disk, read before the `Database` opened and rewritten by every
     /// `addConnection`/`removeConnection`/`setAllowRemote`.
     var remoteConfig: RemoteConfig
+    /// Which copy of Sift this engine belongs to. See `Distribution`: the store edition downloads
+    /// no extension and opens nothing remote, and every refusal that follows from that reads this.
+    public nonisolated let distribution: Distribution
     /// Why a saved connection's credential is not live on this engine, by connection id. Filled in
     /// at launch by `issueSecrets` and per-connection by `addConnection`. **Recorded, never
     /// thrown**: one bad credential must not stop the app opening local files.
@@ -278,7 +281,12 @@ public actor Session {
     }
 
     /// Internal fault-injection seam: production uses Database.harden and its measured outcomes.
+    ///
+    /// `distribution` is a seam for the same reason: the store edition is decided by the sandbox,
+    /// which a test process is never in, so `StoreEditionTests` passes `.appStore` here. It sits
+    /// BEFORE `hardening` so every existing call that passes the closure last still reads the same.
     package init(home: String?, keychainService: String, identityBudget: TimeInterval = 5,
+         distribution: Distribution = .current,
          hardening: ((Database, Bool) -> [String: Bool])? = nil) throws {
         let lifetime = SessionLifetime.current
         try lifetime?.beginInitialization()
@@ -313,7 +321,16 @@ public actor Session {
             // `Connections.swift` for why a corrupt or future-version file refuses the session
             // rather than defaulting.
             let connectionsPath = Self.connectionsPath(in: resolvedHome)
-            let config = try Self.loadRemoteConfig(connectionsPath)
+            let saved = try Self.loadRemoteConfig(connectionsPath)
+            // 🔴 The store edition is local-only whatever the file says, and it is decided HERE for
+            // the reason in the paragraph above: the posture is applied once, to a `Database` that
+            // is about to open, and never loosens or tightens afterwards. Starting from an empty
+            // config is what keeps `remoteExtensions(for:)` from asking for `httpfs` below, and a
+            // `LOAD` that misses falls through to `INSTALL`, the download the App Store forbids.
+            // The file itself is still read first, so one this build cannot parse still refuses
+            // the session instead of being silently ignored, and it is never rewritten: every
+            // method that writes it is refused in this edition (`requireNetworkEdition`).
+            let config = distribution.reachesNetwork ? saved : RemoteConfig()
 
             Self.sweepPrivateStores(in: resolvedHome)
 
@@ -351,6 +368,7 @@ public actor Session {
             }
 
             self.siftHome = resolvedHome
+            self.distribution = distribution
             self.dbPath = path
             self.sharedStore = shared
             self.database = db
@@ -370,7 +388,12 @@ public actor Session {
             if !config.allowRemote && Database.hardeningSettings().contains(where: { outcomes[$0.name] != true }) {
                 throw SessionError("Could not apply the security settings required for a local-only session.")
             }
-            db.loadExtensions(sessionExtensions, installMissing: false)
+            // Not even a `LOAD` in the store edition. It could only succeed on a machine that
+            // already had the extension on disk, which would make "this copy cannot open Excel
+            // workbooks" true on one Mac and false on the next.
+            if distribution.downloadsExtensions {
+                db.loadExtensions(sessionExtensions, installMissing: false)
+            }
             db.loadExtensions(remoteExtensions(for: config), installMissing: true)
 
             let con: Connection
@@ -852,6 +875,20 @@ public actor Session {
     // deleted because every test machine already had delta installed; raw parquet fallback
     // resurrects deleted rows, so deltaLoadedForTest must keep exercising this refusal.
     private func requireFileExtension(for path: String) throws {
+        // 🔴 A plain refusal, with NO `extensionDownload` attached. The request is what makes the
+        // app raise its "Download the extension?" prompt, and in the store edition approving that
+        // prompt could only fail: the download is the one thing this copy may not do.
+        //
+        // Asked of the FORMAT, before `requiredExtension` looks at what is loaded, so the answer
+        // cannot depend on the machine. The store edition never loads these two (`Session.init`),
+        // and a refusal that held only while an extension happened to be missing is the shape
+        // `deltaLoadedForTest` below exists because of.
+        guard distribution.downloadsExtensions else {
+            if let name = try fileExtensionName(for: path) {
+                throw SessionError(storeEditionExtensionRefusal(name))
+            }
+            return
+        }
         guard let request = try requiredExtension(for: path) else { return }
         let message: String
         if request.extensionName == "delta" {
@@ -865,6 +902,12 @@ public actor Session {
     /// Call only after the user approves this specific request; no other extension is installed.
     public func downloadExtension(_ request: ExtensionDownloadRequest) throws {
         try requireOpen()
+        // Unreachable through the app, which never holds a request in the store edition
+        // (`requireFileExtension` attaches none). Refused here as well because this method is
+        // public, and `installMissing: true` three lines down is the download itself.
+        guard distribution.downloadsExtensions else {
+            throw SessionError(storeEditionExtensionRefusal(request.extensionName))
+        }
         guard try fileExtensionName(for: request.sourcePath) == request.extensionName,
               sessionExtensions.contains(request.extensionName) else {
             throw SessionError("The file no longer needs the approved extension; open it again to review the download request.")
@@ -1073,6 +1116,12 @@ public actor Session {
     /// that already says yes. Telling them to "turn it on" there is how a correct setting gets
     /// toggled twice by someone hunting for the thing they missed.
     private func checkRemotePosture(_ url: RemoteURL) throws {
+        // First, because the two sentences below both end in an instruction ("switch remote
+        // sources on in Data → Connections…") that the store edition cannot follow: it has no
+        // Connections screen, and no switch that would work if it had.
+        guard distribution.reachesNetwork else {
+            throw SessionError(storeEditionRemoteRefusal(url.displayName))
+        }
         guard !allowRemoteAtLaunch else { return }
         guard !remoteConfig.allowRemote else {
             throw SessionError(
@@ -1268,14 +1317,14 @@ public actor Session {
         // become false by waiting. "Wait for that copy to finish, then refresh" is the wrong sentence
         // to give someone whose refresh will still be anonymous afterwards.
         //
-        // The fix it names is real as of T12: the sidebar's path box takes a whole URL, query
+        // The fix it names is real as of T12: File → Open Location… takes a whole URL, query
         // included, and `Session.openPath` → `classifyRemote` → `wireURL` is the choke point that
         // keeps the signature in memory on the way through.
         guard !ref.signed else {
             throw SessionError(
                 "\(name) was opened from a signed URL and Sift never saved the signature, so a "
                     + "refresh would reach the server as an anonymous request \u{2014} paste the "
-                    + "whole URL into Sift's path box again to re-open it."
+                    + "whole URL into File \u{2192} Open Location\u{2026} again to re-open it."
             )
         }
         guard let url = classifyRemote(ref.url) else {

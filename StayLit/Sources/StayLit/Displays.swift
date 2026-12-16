@@ -1,3 +1,5 @@
+// Part of the display keys, which the App Store edition is compiled without.
+#if !STAYLIT_STORE
 import AppKit
 import IOKit
 import QuartzCore
@@ -245,3 +247,4 @@ final class DisplayController {
 extension NSScreen {
     var displayID: UInt32? { (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value }
 }
+#endif

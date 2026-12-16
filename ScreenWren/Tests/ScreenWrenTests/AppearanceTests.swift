@@ -61,4 +61,18 @@ final class AppearanceTests: XCTestCase {
         for _ in 0..<40 where window.isVisible { try await Task.sleep(for: .milliseconds(25)) }
         XCTAssertFalse(window.isVisible, "The panel is ordered out once its fade finishes")
     }
+
+    /// A fade and its overdue timer both ask for the same clean-up; only the first may run it.
+    @MainActor func testRunOnceRunsItsActionOnlyTheFirstTime() {
+        let runs = RunCounter()
+        let once = RunOnce { runs.value += 1 }
+        XCTAssertEqual(runs.value, 0, "Nothing runs until it is asked")
+        once.run()
+        once.run()
+        XCTAssertEqual(runs.value, 1)
+    }
+}
+
+@MainActor private final class RunCounter {
+    var value = 0
 }

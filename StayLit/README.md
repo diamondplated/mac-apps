@@ -20,6 +20,10 @@ Both switches are off by default. While either is on, StayLit asks for Accessibi
 
 StayLit reads each display's current value and maximum once when it connects (only while a switch is on), moves sixteen steps across the range like the built-in display, and writes to a display at most once every 60 ms, keeping only the newest value. It uses the private `IOAVService` interface on Apple Silicon, looked up at run time; a missing interface or a silent display means "not supported", never an error. Intel Macs report every display as not supported in this version. The tap passes every other event through, and a tap that macOS disables is re-enabled while it is wanted.
 
+## Mac App Store edition
+
+`build-app-store.sh` builds a keep-awake-only StayLit for the Mac App Store: a separate compile that leaves the display keys out of the binary, sandboxed with no other entitlement, with its own settings window in place of Mac Tools. Nothing has been run in the sandbox or uploaded yet. [docs/APP_STORE.md](docs/APP_STORE.md) says what differs, what must be proven first and what is still undecided.
+
 ## Development
 
 Run `swift test --package-path StayLit` from the repository root, then `StayLit/build-app.sh`. The build script accepts `SCREENWREN_SIGNING_IDENTITY` and `SCREENWREN_SIGNING_TIMESTAMP` (`secure` or `none`); otherwise it uses the existing ScreenWren signing configuration when available, falling back to ad-hoc signing. `StayLit --self-check` performs pure checks without holding a power assertion, installing a tap, talking to a display, or asking for permissions. `STAYLIT_INDICATOR_SNAPSHOT=/dir/name.png swift test --package-path StayLit --filter IndicatorRenderTests` renders the on-screen indicator to PNG in light and dark. `Resources/generate-icon.swift <dir>` draws the icon set for `iconutil`.

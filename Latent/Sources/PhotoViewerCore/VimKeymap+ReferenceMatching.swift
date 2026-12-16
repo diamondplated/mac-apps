@@ -186,7 +186,19 @@ extension VimKeymap {
     }
 
     static func makeBookmark(for folderURL: URL) throws -> Data {
-        try folderURL.bookmarkData(
+        // In the App Sandbox only a security-scoped bookmark still resolves
+        // after a relaunch. If the system refuses one, the plain bookmark below
+        // keeps the registry working for this launch and the last known path
+        // plus directory metadata remain the fallback match.
+        if AppSandbox.isActive,
+           let scoped = try? folderURL.bookmarkData(
+               options: AppSandbox.bookmarkCreationOptions(sandboxed: true),
+               includingResourceValuesForKeys: [.isDirectoryKey],
+               relativeTo: nil
+           ) {
+            return scoped
+        }
+        return try folderURL.bookmarkData(
             options: [],
             includingResourceValuesForKeys: [.isDirectoryKey],
             relativeTo: nil
@@ -196,16 +208,21 @@ extension VimKeymap {
     static func resolveFolderReference(
         _ reference: FolderReference
     ) -> (url: URL, isStale: Bool)? {
-        var isStale = false
-        guard let url = try? URL(
-            resolvingBookmarkData: reference.bookmarkData,
-            options: [.withoutUI, .withoutMounting],
-            relativeTo: nil,
-            bookmarkDataIsStale: &isStale
-        ) else {
-            return nil
+        // One attempt outside the sandbox, with the options this has always
+        // used. Inside it, the security-scoped form is tried first. Resolving
+        // only compares paths here; it never starts access to the folder.
+        for options in AppSandbox.bookmarkResolutionAttempts(sandboxed: AppSandbox.isActive) {
+            var isStale = false
+            if let url = try? URL(
+                resolvingBookmarkData: reference.bookmarkData,
+                options: options,
+                relativeTo: nil,
+                bookmarkDataIsStale: &isStale
+            ) {
+                return (canonicalFolderURL(url), isStale)
+            }
         }
-        return (canonicalFolderURL(url), isStale)
+        return nil
     }
 
     static func isDirectory(_ url: URL) -> Bool {

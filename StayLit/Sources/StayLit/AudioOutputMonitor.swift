@@ -1,3 +1,5 @@
+// Part of the display keys, which the App Store edition is compiled without.
+#if !STAYLIT_STORE
 import CoreAudio
 import Foundation
 import StayLitCore
@@ -63,3 +65,4 @@ final class AudioOutputMonitor {
 
     deinit { stop() }
 }
+#endif

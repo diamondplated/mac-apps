@@ -1,3 +1,5 @@
+// Part of the display keys, which the App Store edition is compiled without.
+#if !STAYLIT_STORE
 import AppKit
 import ApplicationServices
 import StayLitCore
@@ -66,3 +68,4 @@ final class MediaKeyTap {
 
     deinit { remove() }
 }
+#endif

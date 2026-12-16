@@ -44,6 +44,14 @@ func stagingText(estSeconds: Double) -> String {
     return base + " for about \(duration), longer on a slow or network disk."
 }
 
+/// Whether the free-text error is the same sentence the table's own block-failure row already
+/// shows. A failed SQL run lands in both (the loader records it on the model and the console hands
+/// it to the window), and drawing both put one red strip on screen twice.
+func errorBannerRepeatsPageError(_ banner: String?, pageError: String?) -> Bool {
+    guard let banner, let pageError else { return false }
+    return banner == pageError
+}
+
 /// The §13a truncation sentence: what the sorted view reaches, out of what is there, and the way
 /// out. `Table.sortTruncated` is when to show it.
 ///
@@ -66,8 +74,8 @@ func extensionsNeedingWarning(_ extensions: [String: ExtensionState]) -> [String
 /// The extension warnings: one row per *kind* of failure, empty when everything loaded.
 ///
 /// 🔴 **Two rows, because `ExtensionState` is two different sentences.** `.unavailable` is the
-/// user's problem and has a fix they can paste; `.rejectedName` means Sift asked DuckDB to load a
-/// name its own injection guard threw out, which no `INSTALL` can help with. Rendering both as
+/// user's problem and has a step they can take; `.rejectedName` means Sift asked DuckDB to load a
+/// name its own injection guard threw out, which no download can help with. Rendering both as
 /// "unavailable: <name>, run INSTALL <name>" — which is what the single boolean row did — sends a
 /// user to install something that was never the problem.
 ///
@@ -76,11 +84,14 @@ func extensionsNeedingWarning(_ extensions: [String: ExtensionState]) -> [String
 /// two missing extensions would name themselves in a different order each launch, and the sentence
 /// would look like it was describing a changing situation.
 ///
-/// The fix comes back separately because it is drawn as a `.kbd` — monospaced, so `INSTALL excel`
-/// is visibly a thing to paste rather than a thing to read. `nil` for the bug row: there is nothing
-/// to paste, and a sentence in a keycap reads as a command.
-func missingExtensionsBanner(_ extensions: [String: ExtensionState]) -> [(message: String, fix: String?)] {
-    var rows: [(message: String, fix: String?)] = []
+/// 🔴 **No row tells anyone to run `INSTALL`.** The unavailable row used to end "Fix with one online
+/// run of" and draw `INSTALL httpfs` in a keycap beside it, as a thing to paste. There was nowhere
+/// to paste it: `INSTALL` is on the SQL box's refused list (`SiftCore/Guard.swift`), and the
+/// DuckDB command line is a program most people reading this banner do not have, whose extensions
+/// live in a folder keyed to its own version. The row now names the step Sift itself offers
+/// (`missingExtensionAdvice`), and the tuple's `fix` is gone with the keycap.
+func missingExtensionsBanner(_ extensions: [String: ExtensionState]) -> [String] {
+    var rows: [String] = []
 
     // 🔴 DuckDB's own first line travels with the name. Without it the banner can only say
     // "unavailable", and "run INSTALL delta" is the wrong advice for a machine that is simply
@@ -92,25 +103,56 @@ func missingExtensionsBanner(_ extensions: [String: ExtensionState]) -> [(messag
         }
         .sorted { $0.name < $1.name }
     if !unavailable.isEmpty {
-        rows.append((
-            "DuckDB extension\(unavailable.count > 1 ? "s" : "") unavailable: "
+        let several = unavailable.count > 1
+        rows.append(
+            "DuckDB extension\(several ? "s" : "") unavailable: "
                 + unavailable.map { "\($0.name) (\($0.why))" }.joined(separator: ", ")
-                + ". Delta folders and .xlsx will be refused rather than read incorrectly. "
-                + "Fix with one online run of",
-            unavailable.map { "INSTALL \($0.name)" }.joined(separator: "; ")
-        ))
+                + ". Sources that need \(several ? "them" : "it") will be refused rather than read "
+                + "incorrectly. " + missingExtensionAdvice(unavailable.map { $0.name }))
     }
 
     let rejected = extensions.filter { $0.value == .rejectedName }.keys.sorted()
     if !rejected.isEmpty {
-        rows.append((
+        rows.append(
             "Sift bug — report it: Sift asked DuckDB for "
                 + "\(rejected.count > 1 ? "extension names it cannot use" : "an extension name it cannot use") "
-                + "(\(rejected.joined(separator: ", "))). Nothing you install will fix this.",
-            nil
-        ))
+                + "(\(rejected.joined(separator: ", "))). Nothing you install will fix this.")
     }
     return rows
+}
+
+/// What to do about extensions DuckDB could not load, in sentences the reader can act on from
+/// inside Sift.
+///
+/// Two kinds of extension, because Sift fetches them at two different moments:
+///
+/// - `excel` and `delta` read FILES, and Sift asks before downloading either, at the moment a file
+///   that needs one is opened (`Session.requireFileExtension`). The step is to open the file again.
+///   `extensionsNeedingWarning` keeps these two out of the app's banner for exactly that reason, so
+///   this sentence is here for a caller that did not filter, and so the function is total.
+/// - Everything else is a remote reader (`httpfs`, `azure`). Sift asks for it at launch when
+///   remote sources are on, and again every time a remote source is opened
+///   (`Session.checkRemoteExtension`), so the step is to get back online and open the source
+///   again. "Turn remote sources on" would be the wrong sentence: this row only exists because
+///   they already are. The sentence does not count: "it" is the source, not the extension.
+///
+/// Both sentences when both kinds are missing, remote first: it is the kind the app's own banner
+/// can actually be showing.
+func missingExtensionAdvice(_ names: [String]) -> String {
+    let asked = names.filter { $0 == "excel" || $0 == "delta" }
+    let remote = names.filter { $0 != "excel" && $0 != "delta" }
+    var advice: [String] = []
+    if !remote.isEmpty {
+        advice.append(
+            "Sift retries the download whenever you open a remote source, so check your connection "
+                + "and open it again.")
+    }
+    if !asked.isEmpty {
+        advice.append(
+            "Open the file again and Sift will offer to download "
+                + "\(asked.count > 1 ? "them" : "it").")
+    }
+    return advice.joined(separator: " ")
 }
 
 // MARK: - the two escape hatches
@@ -163,7 +205,7 @@ public func reopenFix(for note: String, spec: SourceSpec) -> ReopenFix? {
 /// Order is the web's, and it is a priority order rather than a chronological one: the job that is
 /// running now, then the job that failed, then what the file itself needs said about it, then what
 /// this *view* of the file cannot reach, then what the engine cannot do at all, and last the one
-/// free-text error slot.
+/// free-text slots: a notice about something that worked, then the error.
 public struct BannerStack: View {
     private let state: AppState
 
@@ -176,26 +218,27 @@ public struct BannerStack: View {
             if let table = state.active {
                 tableBanners(table)
             }
-            // Indexed for the same reason the notes loop below is: these are plain tuples with
+            // Indexed for the same reason the notes loop below is: these are plain strings with
             // nothing on them to be identified by.
             ForEach(
                 Array(missingExtensionsBanner(extensionsNeedingWarning(state.currentExtensions)).enumerated()), id: \.offset
             ) { _, row in
                 BannerRow(.warning) {
-                    Text(row.message).textSelection(.enabled)
-                    if let fix = row.fix {
-                        Text(fix)
-                            .font(.siftMono)
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 1)
-                            .background(.quaternary, in: RoundedRectangle.sift())
-                            .textSelection(.enabled)
-                    }
+                    Text(row).textSelection(.enabled)
+                }
+            }
+            // What the last action has to say when it WORKED. Azure, the same tint the file's own
+            // notes use, and never the red below — see `AppState.notice`.
+            if let notice = state.notice {
+                BannerRow(.info) {
+                    Text(notice).textSelection(.enabled)
+                    Spacer(minLength: 12)
+                    Button("Dismiss") { state.notice = nil }
                 }
             }
             // The one free-text slot: whatever the last user action threw. Dismissible because
             // nothing else clears it — it is not derived from any state that changes on its own.
-            if let banner = state.banner {
+            if let banner = state.banner, !errorBannerRepeatsPageError(banner, pageError: activePageError) {
                 BannerRow(.error) {
                     Text(banner).textSelection(.enabled)
                     Spacer(minLength: 12)
@@ -206,10 +249,19 @@ public struct BannerStack: View {
         .siftAnimation(value: visibleCount)
     }
 
+    /// The active table's block failure, the sentence its own banner row shows.
+    private var activePageError: String? {
+        guard let table = state.active else { return nil }
+        return state.model(for: table.name)?.pageError
+    }
+
     /// How many rows are showing, so the stack eases as one appears or goes.
     private var visibleCount: Int {
         var count = missingExtensionsBanner(extensionsNeedingWarning(state.currentExtensions)).count
-        if state.banner != nil { count += 1 }
+        if let banner = state.banner, !errorBannerRepeatsPageError(banner, pageError: activePageError) {
+            count += 1
+        }
+        if state.notice != nil { count += 1 }
         if let table = state.active {
             count += table.notes.count
             if table.staging != nil { count += 1 }
@@ -273,7 +325,12 @@ public struct BannerStack: View {
             BannerRow(.error) {
                 Text(failure).textSelection(.enabled)
                 Spacer(minLength: 12)
-                Button("Dismiss") { model.pageError = nil }
+                Button("Dismiss") {
+                    // A failed query reaches the window twice, as this row and as the free-text
+                    // error, and only this row is drawn while they match: dismissing it takes both.
+                    if errorBannerRepeatsPageError(state.banner, pageError: failure) { state.banner = nil }
+                    model.pageError = nil
+                }
             }
         }
     }

@@ -8,6 +8,21 @@ is currently pre-1.0, so minor versions may include incompatible behavior change
 
 ## [Unreleased]
 
+### Added
+
+- A Mac App Store edition can be packaged with `build-app-store.sh`: the same
+  binaries, signed with the App Sandbox under their own bundle identifier,
+  `dev.blumhardt.screenwren`. It has not been run in the sandbox or submitted
+  yet; `docs/APP_STORE.md` lists what is left.
+- A sandboxed copy opens its own **Settings…** window for what happens after a
+  capture, the fixed selection size, the aspect ratio and saved sizes, because it
+  cannot be managed from Mac Tools. Copies outside the sandbox are unchanged.
+
+### Changed
+
+- **Quit & Reopen ScreenWren** in a sandboxed copy reopens the app through the
+  system instead of its login helper, which the sandbox will not start.
+
 ## [0.7.0] - 2026-11-12
 
 ### Added

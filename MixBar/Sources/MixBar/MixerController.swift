@@ -22,6 +22,9 @@ final class MixerController {
     private var asleep = false
     /// Mac Tools changed settings while our own save was pending; re-read after it.
     private var reloadAfterSave = false
+    /// The saved settings changed, from the mixer or from outside. The App Store edition's
+    /// settings window listens so it never shows a stale list.
+    var onSettingsChanged: (() -> Void)?
     var mixerOpen = false { didSet { if mixerOpen { engine.clearFailures(); refresh() } } }
 
     init() {
@@ -50,19 +53,23 @@ final class MixerController {
                 }
             }
         })
-        let center = DistributedNotificationCenter.default()
-        observers.append(center.addObserver(forName: Preferences.statusRequest, object: Preferences.identifier, queue: .main) { [weak self] notification in
-            guard let token = notification.userInfo?["token"] as? String else { return }
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                center.postNotificationName(Preferences.statusReply, object: token,
-                                            userInfo: ["pid": ProcessInfo.processInfo.processIdentifier, "audioCaptureStatus": self.engine.captureStatus.rawValue],
-                                            deliverImmediately: true)
-            }
-        })
-        observers.append(center.addObserver(forName: Preferences.changed, object: Preferences.identifier, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reload() }
-        })
+        // Mac Tools talks to the direct build with distributed notifications. The App Store
+        // edition is not managed by it, and the sandbox drops their payloads anyway.
+        if !AppSandbox.isActive() {
+            let center = DistributedNotificationCenter.default()
+            observers.append(center.addObserver(forName: Preferences.statusRequest, object: Preferences.identifier, queue: .main) { [weak self] notification in
+                guard let token = notification.userInfo?["token"] as? String else { return }
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    center.postNotificationName(Preferences.statusReply, object: token,
+                                                userInfo: ["pid": ProcessInfo.processInfo.processIdentifier, "audioCaptureStatus": self.engine.captureStatus.rawValue],
+                                                deliverImmediately: true)
+                }
+            })
+            observers.append(center.addObserver(forName: Preferences.changed, object: Preferences.identifier, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.reload() }
+            })
+        }
         wireViewModel()
     }
 
@@ -93,6 +100,20 @@ final class MixerController {
         settings = preferences.settings
         if settings.remembersVolumes { session.removeAll() }
         refresh()
+        onSettingsChanged?()
+    }
+
+    /// A change made in the App Store edition's own settings window. It takes the same
+    /// validated patch as the settings bridge, after any mixer change still waiting to be saved.
+    func applyOwnSettings(_ patch: SettingsPatch) throws {
+        if let pending = saveWork {
+            pending.perform()
+            pending.cancel()
+        }
+        try preferences.apply(patch) { identifier in
+            self.name(of: identifier) ?? Preferences.installedName(identifier)
+        }
+        reload()
     }
 
     private func effective(_ bundleIdentifier: String) -> AppVolume? {
@@ -187,6 +208,7 @@ final class MixerController {
         if settings.remembersVolumes {
             settings.appVolumes = MixerEditing.updating(settings.appVolumes, with: entry)
             scheduleSave()
+            onSettingsChanged?()
         } else {
             session[bundleIdentifier] = entry.isNeutral ? nil : entry
         }

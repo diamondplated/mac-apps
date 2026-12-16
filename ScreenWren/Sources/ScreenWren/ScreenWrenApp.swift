@@ -345,6 +345,12 @@ enum ScreenWrenApp {
     static let delegate = AppDelegate()
 
     static func main() {
+        // A sandboxed copy keeps its own settings; the manager's helper mode would only
+        // start a second app there, so refuse it instead.
+        if AppSandbox.isActive(), CommandLine.arguments.contains("--mac-tools-settings") {
+            FileHandle.standardError.write(Data("ScreenWren settings: this copy manages its own settings.\n".utf8))
+            exit(EXIT_FAILURE)
+        }
         if MacToolsSettingsBridge.runIfRequested() { return }
         if CommandLine.arguments.contains("--self-check") {
             runSelfCheck()
@@ -367,6 +373,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var shortcutManager: ShortcutManager!
     private let launchAtLogin = LaunchAtLoginController()
     private var readinessWindow: ReadinessWindowController?
+    private var settingsWindow: CaptureSettingsWindowController?
     private var statusRequestObserver: NSObjectProtocol?
     private let menu = NSMenu()
     private(set) var latestStatus = ScreenWrenStatus(message: "ScreenWren — ready")
@@ -423,12 +430,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.rebuildMenu()
         }
         shortcutManager.registerAll()
-        DistributedNotificationCenter.default().addObserver(
-            self, selector: #selector(macToolsSettingsChanged),
-            name: MacToolsSettingsBridge.notification, object: MacToolsSettingsBridge.bundleIdentifier)
-        // The manager's settings helper asks this process, which macOS attributes correctly.
-        statusRequestObserver = MacToolsSettingsBridge.answerStatusRequests {
-            ["screenRecording": CGPreflightScreenCaptureAccess()]
+        // A sandboxed copy has no manager to hear from, and the sandbox drops the userInfo
+        // these notifications carry.
+        if !AppSandbox.isActive() {
+            DistributedNotificationCenter.default().addObserver(
+                self, selector: #selector(macToolsSettingsChanged),
+                name: MacToolsSettingsBridge.notification, object: MacToolsSettingsBridge.bundleIdentifier)
+            // The manager's settings helper asks this process, which macOS attributes correctly.
+            statusRequestObserver = MacToolsSettingsBridge.answerStatusRequests {
+                ["screenRecording": CGPreflightScreenCaptureAccess()]
+            }
         }
 
         RecordingFiles.removeStale()
@@ -634,9 +645,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Settings live in Mac Tools. Open ScreenWren's page there; a manager too old for that
-    /// link just opens, and a missing one gets an explanation.
+    /// link just opens, and a missing one gets an explanation. A sandboxed copy stands
+    /// alone and shows its own window instead.
     @objc func openSettings() {
-        openScreenWrenSettings()
+        if AppSandbox.isActive() {
+            showOwnSettings()
+        } else {
+            openScreenWrenSettings()
+        }
+    }
+
+    /// The same preferences the Mac Tools page edits, through the same validated bridge.
+    func showOwnSettings() {
+        if settingsWindow == nil {
+            settingsWindow = CaptureSettingsWindowController(bridge: MacToolsSettingsBridge(
+                defaults: .standard,
+                loginState: { [launchAtLogin] in (launchAtLogin.isEnabled, launchAtLogin.statusText) },
+                setLoginEnabled: { [launchAtLogin] enabled in try launchAtLogin.setEnabled(enabled) },
+                notify: { [weak self] _ in
+                    self?.rebuildMenu()
+                    self?.refreshStatusItem()
+                }))
+        }
+        settingsWindow?.show()
     }
 
     @objc private func showRecentPicker() { captureCoordinator.showRecentPicker() }
