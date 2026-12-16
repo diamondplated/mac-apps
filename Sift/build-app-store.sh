@@ -142,12 +142,28 @@ plutil -extract LSApplicationCategoryType raw "$MAIN_PLIST" >/dev/null
 # What the app reads that Apple asks a reason for, and the statement that it collects nothing.
 cp "$ENTITLEMENTS_DIR/PrivacyInfo.xcprivacy" "$STAGING_APP/Contents/Resources/PrivacyInfo.xcprivacy"
 plutil -lint "$MAIN_PLIST" "$PREVIEW_PLIST" "$STAGING_APP/Contents/Resources/PrivacyInfo.xcprivacy" >/dev/null
+# App Store Connect refuses a bundle inside the app that has no display name (90360).
+for plist in "$MAIN_PLIST" "$PREVIEW_PLIST"; do
+    if ! plutil -extract CFBundleDisplayName raw "$plist" >/dev/null 2>&1; then
+        echo "$plist has no CFBundleDisplayName." >&2
+        exit 1
+    fi
+done
 
+# A profile kept private on this Mac must not stay private in the app: the installer
+# hands every file to root, and a file only root can read stops the signature being
+# checked when someone else runs the app (90255).
 if [ -n "$APP_PROFILE" ]; then
-    cp "$APP_PROFILE" "$STAGING_APP/Contents/embedded.provisionprofile"
+    install -m 644 "$APP_PROFILE" "$STAGING_APP/Contents/embedded.provisionprofile"
 fi
 if [ -n "$PREVIEW_PROFILE" ]; then
-    cp "$PREVIEW_PROFILE" "$PREVIEW_APPEX/Contents/embedded.provisionprofile"
+    install -m 644 "$PREVIEW_PROFILE" "$PREVIEW_APPEX/Contents/embedded.provisionprofile"
+fi
+UNREADABLE=$(find "$STAGING_APP" ! -perm -o+r)
+if [ -n "$UNREADABLE" ]; then
+    echo "Files in the app that only their owner can read:" >&2
+    echo "$UNREADABLE" >&2
+    exit 1
 fi
 
 # The committed entitlements name no account. A team identifier, when given, is added
