@@ -54,6 +54,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         self.state = state
+        // Before the window is built: `RootView` hands this StoreKit's request as it appears.
+        state.reviewPrompter = ReviewPrompter(
+            defaults: UserDefaults.standard, distribution: state.session.distribution)
         state.startPolling()
 
         buildMenu()

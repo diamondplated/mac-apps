@@ -101,6 +101,9 @@ public struct RootView: View {
             .toolbar { toolbarItems }
         }
         .inspector(isPresented: $state.inspectorVisible) { InspectorView(state: state) }
+        // Hands the rating prompter StoreKit's own request. Nil outside the app, and a no-op in a
+        // copy that did not come from the Mac App Store.
+        .asksForReviews(through: state.reviewPrompter)
         // The whole window is the drop target. It publishes `\.sourceDragHot`, which is how the
         // sidebar's dropzone and the empty state below both learn that a drag is over it.
         .sourceDrop(state: state)
