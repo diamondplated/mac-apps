@@ -2,7 +2,9 @@ import Foundation
 import CoreFoundation
 import Darwin
 
-let applicationIdentifier = "com.andrew.linkroutes"
+/// This copy's own bundle identifier: never a browser to route to, and what macOS reports
+/// as the default browser while LinkRoutes is routing.
+let applicationIdentifier = Edition.current.bundleIdentifier
 
 struct BrowserProfile: Codable, Equatable, Identifiable {
     let directory: String

@@ -1,8 +1,9 @@
 import AppKit
 import ServiceManagement
 
-/// Routes incoming links and drives the default-browser flow. All settings live
-/// in Mac Tools; this app only needs the saved preferences.
+/// Routes incoming links and drives the default-browser flow. The settings live in
+/// Mac Tools, or in the App Store edition's own window; this model only needs the saved
+/// preferences.
 @MainActor final class LinkModel {
     private(set) var isDefault = false
     private(set) var fallbackName = ""
@@ -18,6 +19,9 @@ import ServiceManagement
 
     init() {
         reload()
+        // Mac Tools writes the settings from another process. The App Store edition has no
+        // manager: its own window reloads the model directly, so there is nothing to hear.
+        guard Edition.current.usesMacTools else { return }
         observer = DistributedNotificationCenter.default().addObserver(forName: Preferences.changed, object: applicationIdentifier, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.reload() }
         }
@@ -96,6 +100,13 @@ import ServiceManagement
                 let failed: (Error?) -> Void = { error in
                     if error != nil { Task { @MainActor in self.onFailure?("The browser could not open this link.") } }
                 }
+                #if LINKROUTES_STORE
+                // The sandbox drops launch arguments, so a profile cannot be chosen. No saved
+                // rule names one (the patch refuses it); refuse here too rather than open a
+                // link in the wrong account.
+                guard target.profileDirectory == nil else { throw RouteError.invalid("The App Store edition cannot open a browser profile.") }
+                NSWorkspace.shared.open([url], withApplicationAt: application, configuration: options) { _, error in failed(error) }
+                #else
                 if let profile = target.profileDirectory {
                     // Chromium profile arguments are only supported for the explicit
                     // allowlist and never interpolated into a shell command.
@@ -106,6 +117,7 @@ import ServiceManagement
                 } else {
                     NSWorkspace.shared.open([url], withApplicationAt: application, configuration: options) { _, error in failed(error) }
                 }
+                #endif
             } catch { onFailure?(error.localizedDescription) }
         }
     }
@@ -113,17 +125,23 @@ import ServiceManagement
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     static weak var shared: AppDelegate?
+    #if !LINKROUTES_STORE
     static let managerIdentifier = "com.andrew.mactools"
+    #endif
     let model = LinkModel()
     var statusItem: NSStatusItem?
     private var alertShowing = false
     private var receivedURL = false
+    /// Only the App Store edition makes one.
+    private var settingsWindow: SettingsWindowController?
 
     override init() {
         super.init(); Self.shared = self
         // Set before launch finishes: a link can arrive before the status item exists.
         model.onFailure = { [weak self] reason in self?.showFailure(reason) }
         model.onFileFailure = { [weak self] names in self?.showFileFailure(names) }
+        // The menu can change the default browser while the settings window is open.
+        model.didChange = { [weak self] in self?.settingsWindow?.refresh() }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -143,7 +161,12 @@ import ServiceManagement
         let pid = NSAppleEventManager.shared().currentAppleEvent?.attributeDescriptor(forKeyword: keySenderPIDAttr)?.int32Value
         let source = LinkSource.bundleIdentifier(processIdentifier: pid) { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
         let files = urls.filter(\.isFileURL)
-        if !files.isEmpty { model.openFiles(files) }
+        if !files.isEmpty {
+            // The App Store edition declares no file types, so macOS never sends it one; a
+            // file handed to it by name is refused, not routed.
+            if Edition.current.routesFiles { model.openFiles(files) }
+            else { showFailure("The App Store edition of LinkRoutes routes web links only.", title: files.count == 1 ? "Couldn't Open File" : "Couldn't Open Files") }
+        }
         let links = urls.filter { !$0.isFileURL }
         if !links.isEmpty { model.open(links, source: source) }
     }
@@ -211,14 +234,25 @@ import ServiceManagement
 
     /// Opens LinkRoutes' page in Mac Tools. Older managers do not answer the
     /// page URL, so fall back to opening the manager, then to an install alert.
+    /// The App Store edition opens its own window instead, and has none of the rest.
     @objc func openSettings() {
+        #if LINKROUTES_STORE
+        showOwnSettings()
+        #else
         guard let page = URL(string: "mactools://app/linkRoutes") else { return }
         NSWorkspace.shared.open(page, configuration: NSWorkspace.OpenConfiguration()) { [weak self] _, error in
             guard error != nil else { return }
             Task { @MainActor in self?.openManager() }
         }
+        #endif
     }
 
+    private func showOwnSettings() {
+        if settingsWindow == nil { settingsWindow = SettingsWindowController(link: model) }
+        settingsWindow?.show()
+    }
+
+    #if !LINKROUTES_STORE
     private func openManager() {
         guard let manager = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Self.managerIdentifier) else { return showInstallAlert() }
         NSWorkspace.shared.openApplication(at: manager, configuration: NSWorkspace.OpenConfiguration()) { [weak self] _, error in
@@ -233,6 +267,7 @@ import ServiceManagement
         alert.informativeText = "Mac Tools holds LinkRoutes' settings. Place it in Applications, then open it."
         alert.runModal()
     }
+    #endif
 
     // MARK: Alerts
 
@@ -259,7 +294,8 @@ import ServiceManagement
     /// default browser when it is not, and do nothing when it already is.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         model.reload()
-        offerSetup()
+        // The App Store edition has no manager with an Open button: opening it again shows its settings.
+        if Edition.current == .store { showOwnSettings() } else { offerSetup() }
         return false
     }
 
@@ -286,6 +322,12 @@ import ServiceManagement
         defaults.set(true, forKey: "hasOfferedSetup")
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [self] in
             model.reload()
+            if Edition.current == .store {
+                // Its settings window says whether it is the default browser and has the
+                // button for it, so it stands in for the alert.
+                if SetupOffer.shouldShowSettings(alreadyShown: alreadyOffered, launchedAsLoginItem: launchedAsLoginItem, receivedLink: receivedURL) { showOwnSettings() }
+                return
+            }
             let offer = SetupOffer.shouldOffer(alreadyOffered: alreadyOffered, launchedAsLoginItem: launchedAsLoginItem,
                                                isWorking: model.isDefault, receivedLink: receivedURL)
             if offer { offerSetup() }
