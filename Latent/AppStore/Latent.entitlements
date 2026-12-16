@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<!-- Mac App Store edition of the app. The Quick Look extension keeps its own file,
+     QuickLookExtension/LatentPreview.entitlements, which is already sandboxed. -->
+<key>com.apple.security.app-sandbox</key><true/>
+<!-- The folders and archives the user opens. Read-write because recipes are saved next
+     to each photo, Export Copy writes beside its source, and Move to Trash moves files. -->
+<key>com.apple.security.files.user-selected.read-write</key><true/>
+<!-- Keeps recent folders and saved culls reachable across launches. -->
+<key>com.apple.security.files.bookmarks.app-scope</key><true/>
+<!-- The phone companion: a web server on the local network, off until switched on. -->
+<key>com.apple.security.network.server</key><true/>
+<!-- The map view's tiles, which MapKit fetches from Apple while the map is open. -->
+<key>com.apple.security.network.client</key><true/>
+</dict></plist>

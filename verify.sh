@@ -199,6 +199,48 @@ for symbol in _CGEventTapCreate _AXIsProcessTrusted; do
     esac
 done
 rm -rf "$STAYLIT_STORE_DIR"
+# Latent's App Store edition is the same binary signed again for the App Sandbox, with
+# its Quick Look extension. Check its structure only: running an ad-hoc sandboxed copy
+# here would create its container and register a second Quick Look extension.
+sh -n "$PROJECT_DIR/Latent/build-app-store.sh"
+LATENT_DIRECT_APP="$APP/Contents/Resources/Applications/Latent.app"
+LATENT_STORE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/latent-store.XXXXXX")
+"$PROJECT_DIR/Latent/build-app-store.sh" --from "$LATENT_DIRECT_APP" --output "$LATENT_STORE_DIR/out" >/dev/null
+LATENT_STORE_APP="$LATENT_STORE_DIR/out/Latent.app"
+LATENT_STORE_APPEX="$LATENT_STORE_APP/Contents/PlugIns/LatentPreview.appex"
+codesign --verify --deep --strict "$LATENT_STORE_APP"
+codesign --verify --strict "$LATENT_STORE_APPEX"
+"$PROJECT_DIR/scripts/check-signing.sh" "$LATENT_STORE_APP" "$LATENT_STORE_APPEX"
+test "$(plutil -extract CFBundleIdentifier raw "$LATENT_STORE_APP/Contents/Info.plist")" = dev.blumhardt.latent
+test "$(plutil -extract CFBundleIdentifier raw "$LATENT_STORE_APPEX/Contents/Info.plist")" = dev.blumhardt.latent.preview
+test "$(plutil -extract LSApplicationCategoryType raw "$LATENT_STORE_APP/Contents/Info.plist")" = public.app-category.photography
+lipo "$LATENT_STORE_APP/Contents/MacOS/Latent" -verify_arch arm64
+for entitlement in app-sandbox files.user-selected.read-write files.bookmarks.app-scope network.server network.client; do
+    require_entitlement "$LATENT_STORE_APP" "com.apple.security.$entitlement"
+done
+# Those five and nothing else: a sixth entitlement is a new claim review has to accept.
+test "$(codesign --display --entitlements - --xml "$LATENT_STORE_APP" 2>/dev/null | plutil -convert xml1 -o - - | grep -c '<key>')" = 5
+require_entitlement "$LATENT_STORE_APPEX" com.apple.security.app-sandbox
+require_entitlement "$LATENT_STORE_APPEX" com.apple.security.files.user-selected.read-only
+test "$(codesign --display --entitlements - --xml "$LATENT_STORE_APPEX" 2>/dev/null | plutil -convert xml1 -o - - | grep -c '<key>')" = 2
+for resource in Models Tokenizer; do
+    test ! -e "$LATENT_STORE_APP/Contents/Resources/$resource"
+done
+# The sandbox is the store edition's only switch, so the copy Mac Tools ships must stay
+# outside it. This is also what shows the entitlement checks above can fail.
+case "$(codesign --display --entitlements - --xml "$LATENT_DIRECT_APP" 2>/dev/null | plutil -convert json -o - - 2>/dev/null || true)" in
+    *app-sandbox*) echo "The direct Latent build must not be sandboxed." >&2; exit 1 ;;
+esac
+# A build that carries model weights must be refused, and for that reason.
+mkdir "$LATENT_STORE_DIR/probe"
+ditto "$LATENT_DIRECT_APP" "$LATENT_STORE_DIR/probe/Latent.app"
+mkdir "$LATENT_STORE_DIR/probe/Latent.app/Contents/Resources/Models"
+if "$PROJECT_DIR/Latent/build-app-store.sh" --from "$LATENT_STORE_DIR/probe/Latent.app" --output "$LATENT_STORE_DIR/probe-out" >/dev/null 2>"$LATENT_STORE_DIR/probe.log"; then
+    echo "Latent's App Store script packaged a build that carries model weights." >&2
+    exit 1
+fi
+grep -F "bundles Models" "$LATENT_STORE_DIR/probe.log" >/dev/null
+rm -rf "$LATENT_STORE_DIR"
 # Latent's model weights are third-party and user-installed; Mac Tools must never redistribute them.
 for resource in Models Tokenizer; do
     test ! -e "$APP/Contents/Resources/Applications/Latent.app/Contents/Resources/$resource"

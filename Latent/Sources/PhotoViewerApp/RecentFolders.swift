@@ -1,9 +1,11 @@
 import Foundation
 import SwiftUI
+import PhotoViewerCore
 
 /// Persisted MRU list of folders and archives the user has opened. Stored as
-/// plain paths in UserDefaults — when we ship as a sandboxed Mac App Store app,
-/// swap to security-scoped bookmarks so we still have read access across launches.
+/// plain paths in UserDefaults. The sandboxed Mac App Store edition also keeps a
+/// security-scoped bookmark per entry, because a path alone gives a sandboxed
+/// app no access after a relaunch.
 @MainActor
 @Observable
 final class RecentFolders {
@@ -17,6 +19,10 @@ final class RecentFolders {
 
     private let maxEntries = 12
     private let defaultsKey = "Latent.RecentFolders"
+    /// App Sandbox only: path to security-scoped bookmark. The direct build
+    /// never reads or writes this key.
+    private let bookmarksKey = "Latent.RecentFolderBookmarks"
+    @ObservationIgnored private var bookmarks: [String: Data] = [:]
 
     init() {
         load()
@@ -41,6 +47,7 @@ final class RecentFolders {
         if entries.count > maxEntries {
             entries = Array(entries.prefix(maxEntries))
         }
+        rememberSandboxAccess(to: canonical)
         save()
         // Pushed entry is by definition fresh (we just opened it), so drop
         // it from `stale` if it was there. Skip the full re-scan — it'll
@@ -87,9 +94,69 @@ final class RecentFolders {
             guard !path.isEmpty else { return nil }
             return URL(fileURLWithPath: path)
         }
+        restoreSandboxAccess()
     }
 
     private func save() {
         UserDefaults.standard.set(entries.map(\.path), forKey: defaultsKey)
+        guard AppSandbox.isActive else { return }
+        let kept = Set(entries.map(\.path))
+        bookmarks = bookmarks.filter { kept.contains($0.key) }
+        UserDefaults.standard.set(bookmarks, forKey: bookmarksKey)
+    }
+
+    // MARK: - App Sandbox
+
+    /// Keep a way back into `url` for later launches. Called while the app
+    /// still holds the access the user just gave it through the Open panel, a
+    /// drop, or Finder. Failure only costs the entry its place after a
+    /// relaunch, where it shows as unavailable.
+    private func rememberSandboxAccess(to url: URL) {
+        guard AppSandbox.isActive else { return }
+        guard let bookmark = try? url.bookmarkData(
+            options: AppSandbox.bookmarkCreationOptions(sandboxed: true),
+            includingResourceValuesForKeys: nil,
+            relativeTo: nil
+        ) else { return }
+        bookmarks[url.path] = bookmark
+    }
+
+    /// Regain access to every remembered entry at launch, so the existence
+    /// check, the folder loader and the saved-culls lookup work on recents the
+    /// same way they do in the direct build. Access is kept for the life of the
+    /// process; the list is capped at `maxEntries`, so nothing accumulates.
+    private func restoreSandboxAccess() {
+        guard AppSandbox.isActive else { return }
+        bookmarks = UserDefaults.standard.dictionary(forKey: bookmarksKey) as? [String: Data] ?? [:]
+        var relocated = false
+        var restored: [URL] = []
+        for entry in entries {
+            guard let bookmark = bookmarks[entry.path] else {
+                restored.append(entry)
+                continue
+            }
+            var isStale = false
+            guard let resolved = try? URL(
+                resolvingBookmarkData: bookmark,
+                options: [.withSecurityScope, .withoutUI, .withoutMounting],
+                relativeTo: nil,
+                bookmarkDataIsStale: &isStale
+            ) else {
+                restored.append(entry)
+                continue
+            }
+            _ = resolved.startAccessingSecurityScopedResource()
+            let current = resolved.standardizedFileURL
+            // A stale bookmark still resolved; renew it while access is live.
+            // A moved or renamed folder keeps its place under its new path.
+            if isStale || current.path != entry.path {
+                bookmarks[entry.path] = nil
+                rememberSandboxAccess(to: current)
+                relocated = true
+            }
+            if !restored.contains(current) { restored.append(current) }
+        }
+        entries = restored
+        if relocated { save() }
     }
 }

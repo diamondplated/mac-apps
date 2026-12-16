@@ -235,6 +235,17 @@ files.
 
 ---
 
+## Mac App Store edition
+
+`build-app-store.sh` packages Latent for the Mac App Store: the same binary, signed again for the App
+Sandbox with its Quick Look extension. Inside the sandbox it keeps recent folders and saved culls with
+security-scoped bookmarks, asks before reading a folder it was not given, opens zip and tar archives
+only, and ships no model weights. Nothing has been run in the sandbox or uploaded yet, and the name
+and the models are still undecided. [docs/APP_STORE.md](docs/APP_STORE.md) says what differs, what
+must be proven first and what is open.
+
+---
+
 ## Requirements
 
 - macOS 14 or newer to run.
