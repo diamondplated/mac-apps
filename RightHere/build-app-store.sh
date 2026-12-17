@@ -134,10 +134,10 @@ plutil -extract LSApplicationCategoryType raw "$MAIN_PLIST" >/dev/null
 plutil -lint "$MAIN_PLIST" "$FINDER_PLIST" >/dev/null
 
 if [ -n "$APP_PROFILE" ]; then
-    cp "$APP_PROFILE" "$STAGING_APP/Contents/embedded.provisionprofile"
+    install -m 644 "$APP_PROFILE" "$STAGING_APP/Contents/embedded.provisionprofile"
 fi
 if [ -n "$FINDER_PROFILE" ]; then
-    cp "$FINDER_PROFILE" "$FINDER_APPEX/Contents/embedded.provisionprofile"
+    install -m 644 "$FINDER_PROFILE" "$FINDER_APPEX/Contents/embedded.provisionprofile"
 fi
 
 # The committed entitlements name no account. The app group, and the identifiers a
