@@ -148,7 +148,7 @@ plutil -extract LSApplicationCategoryType raw "$PLIST" >/dev/null
 plutil -lint "$PLIST" >/dev/null
 
 if [ -n "$APP_PROFILE" ]; then
-    cp "$APP_PROFILE" "$STAGING_APP/Contents/embedded.provisionprofile"
+    install -m 644 "$APP_PROFILE" "$STAGING_APP/Contents/embedded.provisionprofile"
 fi
 
 # The committed entitlements name no account. A team identifier, when given, is added

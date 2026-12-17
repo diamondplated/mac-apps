@@ -110,10 +110,10 @@ plutil -extract LSApplicationCategoryType raw "$MAIN_PLIST" >/dev/null
 plutil -lint "$MAIN_PLIST" "$HELPER_PLIST" >/dev/null
 
 if [ -n "$APP_PROFILE" ]; then
-    cp "$APP_PROFILE" "$STAGING_APP/Contents/embedded.provisionprofile"
+    install -m 644 "$APP_PROFILE" "$STAGING_APP/Contents/embedded.provisionprofile"
 fi
 if [ -n "$HELPER_PROFILE" ]; then
-    cp "$HELPER_PROFILE" "$HELPER_APP/Contents/embedded.provisionprofile"
+    install -m 644 "$HELPER_PROFILE" "$HELPER_APP/Contents/embedded.provisionprofile"
 fi
 
 # The committed entitlements name no account. A team identifier, when given, is added

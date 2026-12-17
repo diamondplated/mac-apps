@@ -136,10 +136,10 @@ if ! lipo "$STAGING_APP/Contents/MacOS/Latent" -verify_arch x86_64 >/dev/null 2>
 fi
 
 if [ -n "$APP_PROFILE" ]; then
-    cp "$APP_PROFILE" "$STAGING_APP/Contents/embedded.provisionprofile"
+    install -m 644 "$APP_PROFILE" "$STAGING_APP/Contents/embedded.provisionprofile"
 fi
 if [ -n "$PREVIEW_PROFILE" ]; then
-    cp "$PREVIEW_PROFILE" "$PREVIEW_APPEX/Contents/embedded.provisionprofile"
+    install -m 644 "$PREVIEW_PROFILE" "$PREVIEW_APPEX/Contents/embedded.provisionprofile"
 fi
 
 # The committed entitlements name no account. The identifiers a provisioning profile
