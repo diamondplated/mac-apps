@@ -16,7 +16,7 @@ Change the listing by changing this file first.
 | Primary category | Developer Tools |
 | Secondary category | Productivity |
 | Age rating | 4+. Every content question answers None or No. |
-| Price | 4.99 US dollars, paid once. United States is the base storefront and Apple sets the other storefronts from it. No in-app purchases, no subscription. |
+| Price | Free (Andrew's pick, 2026-12-16). United States is the base storefront. No in-app purchases, no subscription. The listing never says "free", so a price can come later without rewriting it. |
 | Copyright | The year, then the account holder's legal name as the Apple developer account shows it. |
 
 ## Keywords (100)
@@ -31,7 +31,7 @@ json,tsv,large,big,query,table,explorer,reader,filter,profile,convert,export,qui
 ## Promotional text (170)
 
 ```
-Open a file too big for a spreadsheet and see what's in it. Column profiles, filters and SQL on CSV, Parquet and JSON. Pay once. No ads, no account, no tracking.
+Open a file too big for a spreadsheet and see what's in it. Column profiles, filters and SQL on CSV, Parquet and JSON. No ads, no account, no tracking.
 ```
 
 ## Description
@@ -66,8 +66,8 @@ HONEST ABOUT YOUR DATA
 PRIVATE BY DESIGN
 No account. No telemetry. No analytics. No ads. Your files never leave your Mac.
 
-PAY ONCE
-One price, no subscription, no in-app purchases.
+NO STRINGS
+No subscription, no in-app purchases.
 
 Powered by DuckDB. Sift is open source.
 ```
