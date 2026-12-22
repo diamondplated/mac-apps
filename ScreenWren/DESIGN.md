@@ -2,7 +2,7 @@
 
 Status: implemented product contract
 
-App version: 0.7.0 (17)
+App version: 0.7.1 (18)
 
 Platform: macOS 26 and newer
 

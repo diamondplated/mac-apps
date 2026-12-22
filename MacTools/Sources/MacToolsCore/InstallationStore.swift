@@ -336,7 +336,8 @@ struct InstallationStore: @unchecked Sendable {
     /// The enclosing signed manager seals its bundled payloads. Read the requirement from that
     /// trusted copy, never from an installed app claiming the same identifier. Also pin the
     /// payload's leaf certificate so even an old identifier-only designated requirement cannot
-    /// authorize an unrelated signer. A certificate rotation needs an explicit migration.
+    /// authorize an unrelated signer. The one certificate rotation this accepts is spelled out
+    /// in `acceptedRequirements`; any other needs its own explicit migration.
     static func checkInstalledIdentity(_ installed: URL, payload: URL?, app: ManagedApp) throws {
         let failure = AppManagerError.message("\(app.name)'s installed copy does not match the bundled signing identity. It has not been opened or changed.")
         guard let payload else { throw failure }
@@ -358,12 +359,32 @@ struct InstallationStore: @unchecked Sendable {
         // not a content-integrity algorithm or a trust in an ad-hoc code hash.
         let digest = Insecure.SHA1.hash(data: SecCertificateCopyData(certificate) as Data)
             .map { String(format: "%02x", $0) }.joined()
-        var anchor: SecRequirement?
-        guard SecRequirementCreateWithString("certificate leaf = H\"\(digest)\"" as CFString, [], &anchor) == errSecSuccess,
-              let anchor else { throw failure }
         let flags = SecCSFlags(rawValue: kSecCSStrictValidate | kSecCSCheckAllArchitectures | kSecCSCheckNestedCode)
-        guard SecStaticCodeCheckValidity(candidate, flags, requirement) == errSecSuccess,
-              SecStaticCodeCheckValidity(candidate, flags, anchor) == errSecSuccess else { throw failure }
+        func satisfies(_ code: SecStaticCode, _ text: String) -> Bool {
+            var parsed: SecRequirement?
+            guard SecRequirementCreateWithString(text as CFString, [], &parsed) == errSecSuccess, let parsed else { return false }
+            return SecStaticCodeCheckValidity(code, flags, parsed) == errSecSuccess
+        }
+        let accepted = acceptedRequirements(payloadLeaf: digest, payloadIsDeveloperID: satisfies(trusted, developerIDRequirement), app: app)
+        if satisfies(candidate, accepted.current), SecStaticCodeCheckValidity(candidate, flags, requirement) == errSecSuccess { return }
+        if let previous = accepted.previous, satisfies(candidate, previous) { return }
+        throw failure
+    }
+
+    /// Leaf certificate (SHA-1, as Security.framework names it) of the project's own signing
+    /// certificate, which signed every release up to and including 1.6.0. It is public: each
+    /// of those apps carries it.
+    static let previousSigningLeaf = "c22bf101f45399c6b9249009f8a359d2f02246f6"
+    /// Apple's own definition of Developer ID Application code.
+    static let developerIDRequirement = "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+
+    /// What an installed copy may be signed with. `current` is the payload's own certificate.
+    /// `previous` lets a Developer ID build of Mac Tools go on managing (and so update) apps
+    /// that the releases before it installed. It names one certificate and one bundle identifier,
+    /// and a payload that is not Developer ID signed never gets it.
+    static func acceptedRequirements(payloadLeaf: String, payloadIsDeveloperID: Bool, app: ManagedApp) -> (current: String, previous: String?) {
+        ("certificate leaf = H\"\(payloadLeaf)\"",
+         payloadIsDeveloperID ? "identifier \"\(app.bundleIdentifier)\" and certificate leaf = H\"\(previousSigningLeaf)\"" : nil)
     }
 
     private static func run(_ command: String, _ arguments: [String]) throws -> String {

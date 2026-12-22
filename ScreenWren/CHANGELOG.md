@@ -23,6 +23,13 @@ is currently pre-1.0, so minor versions may include incompatible behavior change
 - **Quit & Reopen ScreenWren** in a sandboxed copy reopens the app through the
   system instead of its login helper, which the sandbox will not start.
 
+## [0.7.1] - 2026-12-22
+
+### Fixed
+
+- A panel or thumbnail dismissed while the display was asleep could stay behind
+  as an invisible window. It now closes even when its fade never gets drawn.
+
 ## [0.7.0] - 2026-11-12
 
 ### Added

@@ -2,7 +2,20 @@
 
 Mac Tools bundles DockPeek, ScreenWren, ScrollSplit, LinkRoutes, StayLit, MixBar, RightHere, Latent, Sift, and Sparkle 2.11.0. Source lives in `diamondplated/mac-apps` (formerly `mac-tools`). Public binaries and signed update feeds live in [diamondplated/mac-tools-releases](https://github.com/diamondplated/mac-tools-releases/releases), a downloads-only repository. Ordinary `./build-app.sh` produces a universal local package; `./scripts/release.sh` prepares an isolated, verified distribution in `dist/release/`. Neither command installs apps. All CI runs on Andrew's `air` self-hosted Mac; releases run on a separate release-only runner on the same Mac (see [Release runner](#release-runner)).
 
-Version **1.2.0**, build **3**, uses the persistent local signing certificate and is **not notarized**. The `mac-tools` Sparkle key is already in the native Keychain, and its public key is committed in the manager plist. No private key was exported. The Developer ID signing and notarization setup described below now exists, but no notarized release has been published yet.
+Releases are **Developer ID signed and notarized** from version **1.7.0** (build 13) on. Every release up to 1.6.0 used the persistent local certificate and was not notarized. The `mac-tools` Sparkle key is in the native Keychain, and its public key is committed in the manager plist. No private key was exported.
+
+## The certificate change in 1.7.0
+
+Mac Tools refuses to manage an installed app whose signer is not the signer of its own bundled copy. A Developer ID build would therefore have refused every app that 1.6.0 and earlier installed. `InstallationStore.acceptedRequirements` names the one exception: when the bundled copy is Developer ID signed, an installed copy with the same bundle identifier signed by the project's previous certificate is also accepted. That lets the new manager read its settings, update it and remove it. A locally signed build gets no such exception, and any other signer is still refused.
+
+Keep the exception while anyone may still have an app from 1.6.0 or earlier. To check it against real signatures, point the test at the `Contents/Resources/Applications` folder of a 1.6.0 download and of a Developer ID build:
+
+```sh
+MACTOOLS_PREVIOUS_APPS_FIXTURE=<1.6.0 folder> MACTOOLS_DEVELOPER_ID_APPS_FIXTURE=<new folder> \
+    swift test --package-path MacTools --filter testDeveloperIDPayloadsTakeOverAppsFromThePreviousCertificate
+```
+
+Going back to `--local` would lock the manager out of the Developer ID apps in the same way, so `release.sh` refuses `--local --publish`. Installing a locally signed manager on your own Mac with `./install-app.sh` has the same effect there until the released one is back.
 
 ## Native keychain setup
 
@@ -13,7 +26,7 @@ Preserve the existing credentials on Andrew's release runner. When enabling nota
 3. Use the official [Sparkle 2.11.0 distribution](https://github.com/sparkle-project/Sparkle/releases/tag/2.11.0). Set `SPARKLE_TOOLS_DIR` to its `bin` directory; resolved SwiftPM artifact `bin` directories are also detected automatically. The existing key uses account `mac-tools`; `"$SPARKLE_TOOLS_DIR/generate_keys" --account mac-tools -p` prints only its public key for comparison with `SUPublicEDKey`. Keep using that key for subsequent releases. Do not generate a replacement key or commit private key material.
 4. Permit the official Sparkle signing tools to read that key when Keychain Access asks. Unattended runs need an unlocked, accessible login keychain. Never work around this by copying private keys into GitHub Secrets.
 
-The `DEVELOPER_ID_APPLICATION_IDENTITY` and `NOTARYTOOL_PROFILE` repository variables have been set since December 18, 2026, so the Developer ID and notary setup exists. No notarized release has been published yet. Notarized release preflight still fails if the certificate, private key or notary profile is not usable on the runner. A successful local package does not establish notarization.
+The `DEVELOPER_ID_APPLICATION_IDENTITY` and `NOTARYTOOL_PROFILE` repository variables have been set since December 18, 2026, so the Developer ID and notary setup exists. Notarized release preflight still fails if the certificate, private key or notary profile is not usable on the runner. A successful local package does not establish notarization.
 
 Configure these nonsecret **repository variables on the private source repository**, where `.github/workflows/release.yml` runs:
 
@@ -25,11 +38,11 @@ Configure these nonsecret **repository variables on the private source repositor
 | `DEVELOPER_ID_APPLICATION_IDENTITY` | Valid Developer ID Application identity name/fingerprint. |
 | `NOTARYTOOL_PROFILE` | Existing native notarytool keychain profile name. |
 
-The current official tool installation is `.build/sparkle-tools/bin` inside the runner's own checkout; a stable configured path avoids separate Keychain access prompts for freshly resolved copies. Certificate/private keys, Sparkle signing key, and Apple credentials stay on the runner.
+The current official tool installation is `.build/sparkle-tools-2.11.0/bin` inside the runner's own checkout, one folder per Sparkle version. A stable configured path avoids separate Keychain access prompts for freshly resolved copies; a new version of `generate_appcast` may still ask once. Certificate/private keys, Sparkle signing key, and Apple credentials stay on the runner.
 
 Configure the runner user's native `gh auth login` session with read access to the private source repository and release-write access to `diamondplated/mac-tools-releases`. The workflow intentionally uses that native session for publication: the source repository's automatic workflow token cannot publish to a separate repository. Do not add private keys or Apple passwords to GitHub Secrets.
 
-Dispatch **Release Mac Tools** with the next version and mode **signedlocal** for the current distribution. Version `1.2.0` is already published and must not be reused. The workflow defaults to **notarized**, which fails closed if the Developer ID identity or the notary profile is unusable. The publish checkbox defaults off. The job uses `[mac-tools-release]`, the release-only runner below; no hosted runner fallback exists.
+Dispatch **Release Mac Tools** with the next version and mode **notarized**, the default, which fails closed if the Developer ID identity or the notary profile is unusable. A published version must not be reused. The publish checkbox defaults off. The job uses `[mac-tools-release]`, the release-only runner below; no hosted runner fallback exists.
 
 ## Release runner
 
@@ -67,7 +80,7 @@ This order keeps payload tickets in place before the enclosing app is sealed. Ap
 
 ## Local signed distribution
 
-A local release remains available when Apple notarization credentials are missing:
+A local build remains available for testing when Apple notarization credentials are missing. Do not publish one after 1.7.0 (see [the certificate change](#the-certificate-change-in-170)):
 
 ```sh
 ./scripts/release.sh --local --version 1.2.0 --preflight

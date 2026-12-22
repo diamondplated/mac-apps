@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import XCTest
 @testable import MacToolsCore
 
@@ -95,6 +96,51 @@ final class InstallationStoreTests: XCTestCase {
         XCTAssertThrowsError(try productionStore.install(.dockPeek, scope: .user))
         XCTAssertThrowsError(try productionStore.uninstall(.dockPeek))
         XCTAssertTrue(FileManager.default.fileExists(atPath: impostor.path))
+    }
+
+    func testOnlyADeveloperIDPayloadAcceptsThePreviousCertificate() throws {
+        for app in ManagedApp.allCases {
+            let local = InstallationStore.acceptedRequirements(payloadLeaf: "00", payloadIsDeveloperID: false, app: app)
+            XCTAssertNil(local.previous, app.name)
+            let apple = InstallationStore.acceptedRequirements(payloadLeaf: String(repeating: "a", count: 40), payloadIsDeveloperID: true, app: app)
+            let previous = try XCTUnwrap(apple.previous)
+            XCTAssertTrue(previous.contains("identifier \"\(app.bundleIdentifier)\" and certificate leaf"), app.name)
+            for text in [apple.current, previous, InstallationStore.developerIDRequirement] {
+                var parsed: SecRequirement?
+                XCTAssertEqual(SecRequirementCreateWithString(text as CFString, [], &parsed), errSecSuccess, text)
+            }
+        }
+    }
+
+    /// The real thing, on real signatures: the apps an earlier release installed (its bundled
+    /// copies will do) against the bundled copies of a Developer ID build. Works on temporary
+    /// copies; never opens an app and never looks up a signing key.
+    func testDeveloperIDPayloadsTakeOverAppsFromThePreviousCertificate() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let previousPath = environment["MACTOOLS_PREVIOUS_APPS_FIXTURE"], let applePath = environment["MACTOOLS_DEVELOPER_ID_APPS_FIXTURE"] else {
+            throw XCTSkip("Set MACTOOLS_PREVIOUS_APPS_FIXTURE and MACTOOLS_DEVELOPER_ID_APPS_FIXTURE to the Resources/Applications folders of an older and a Developer ID build.")
+        }
+        let previousApps = URL(fileURLWithPath: previousPath), appleApps = URL(fileURLWithPath: applePath)
+        let production = InstallationStore(payloadDirectory: appleApps, userDirectory: store.userDirectory, systemDirectory: store.systemDirectory)
+        // The manager that is out there today must not be loosened by any of this.
+        let older = InstallationStore(payloadDirectory: previousApps, userDirectory: store.userDirectory, systemDirectory: store.systemDirectory)
+        try FileManager.default.createDirectory(at: store.userDirectory, withIntermediateDirectories: true)
+        for app in ManagedApp.allCases {
+            let installed = store.userDirectory.appendingPathComponent(app.payloadFilename)
+            try FileManager.default.copyItem(at: previousApps.appendingPathComponent(app.payloadFilename), to: installed)
+            XCTAssertEqual(try production.existing(app)?.path, installed.path, app.name)
+            try production.install(app, scope: .user)
+            XCTAssertEqual(try production.existing(app)?.path, installed.path, app.name)
+            XCTAssertEqual(try production.fingerprint(installed), try production.fingerprint(appleApps.appendingPathComponent(app.payloadFilename)), app.name)
+            XCTAssertThrowsError(try older.existing(app), app.name)
+
+            // The same bundle re-signed by nobody in particular, and another app's bundle, stay refused.
+            try command("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", "--timestamp=none", installed.path])
+            XCTAssertThrowsError(try production.existing(app), app.name)
+            let other = ManagedApp.allCases.first { $0 != app }!
+            XCTAssertThrowsError(try InstallationStore.checkInstalledIdentity(previousApps.appendingPathComponent(other.payloadFilename), payload: appleApps.appendingPathComponent(app.payloadFilename), app: app), app.name)
+            try FileManager.default.removeItem(at: installed)
+        }
     }
 
     private func command(_ executable: String, _ arguments: [String]) throws {
@@ -483,6 +529,22 @@ final class InstallationStoreTests: XCTestCase {
             XCTAssertTrue(error.localizedDescription.contains("Needs approval"))
         }
         XCTAssertTrue(reopened)
+    }
+
+    @MainActor
+    func testOneFailedUpdateDoesNotStopTheRest() async throws {
+        var updated: [ManagedApp] = []
+        do {
+            try await AppManager.forEachReportingFailures([.dockPeek, .screenWren, .sift]) { app in
+                if app != .sift { throw AppManagerError.message("Needs approval") }
+                updated.append(app)
+            }
+            XCTFail("Expected the failures to be reported")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "DockPeek: Needs approval\n\nScreenWren: Needs approval")
+        }
+        XCTAssertEqual(updated, [.sift])
+        try await AppManager.forEachReportingFailures(ManagedApp.allCases) { _ in }
     }
 
     @MainActor

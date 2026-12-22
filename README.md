@@ -35,10 +35,11 @@ Everything here is MIT licensed.
 ## Use the manager
 
 Get **Mac Tools.app** from the [public downloads](https://github.com/diamondplated/mac-tools-releases/releases).
-Releases use the project's persistent local signing certificate and are
-**not notarized**. The update feed and archives are also signed with the
-project's separate Sparkle key. Initial installation on another Mac may require
-manual approval in macOS Privacy & Security.
+Releases from 1.7.0 on are signed with an Apple Developer ID and notarized, so
+macOS opens them without manual approval. The update feed and archives are also
+signed with the project's separate Sparkle key. Releases up to 1.6.0 used the
+project's own local certificate; moving an app from one to the other makes macOS
+ask for its permissions once more.
 
 Open **Mac Tools.app**. The **Library** lists every app with one action: Install,
 Update, or Open. Select an app for its own page, which holds its settings, the
@@ -123,8 +124,8 @@ The manager's pinned Sparkle dependency is downloaded during the first build.
 The update signing key is stored in the native Keychain, separate from the app's
 code-signing certificate. See [release packaging](docs/RELEASING.md) for Developer
 ID signing, notarization, signed feeds, and publication to the public downloads
-repository. Developer ID credentials are not currently provisioned; the notarized
-release command fails until they are available.
+repository. The notarized release command fails if the Developer ID certificate or
+notary profile is not usable on the machine that runs it.
 
 To reuse already verified Universal 2 tool builds when changing only the manager:
 

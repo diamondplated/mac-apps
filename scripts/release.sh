@@ -22,6 +22,8 @@ if [ "$NONINTERACTIVE" = 1 ] && { [ "$MODE" != local ] || [ "$PREFLIGHT_ONLY" !=
     exit 64
 fi
 fail() { echo "Release preflight failed: $*" >&2; exit 1; }
+# Installed apps are Developer ID signed since 1.7.0; a locally signed manager refuses all of them.
+[ "$MODE" != local ] || [ "$PUBLISH" = 0 ] || fail "A locally signed build can no longer be published (docs/RELEASING.md, \"The certificate change in 1.7.0\")."
 [ "${SCREENWREN_LIVE_QA:-0}" = 0 ] || fail "Unset SCREENWREN_LIVE_QA; live QA builds must never be released."
 PLIST="$PROJECT_DIR/MacTools/Info.plist"
 VERSION=$(plutil -extract CFBundleShortVersionString raw "$PLIST")
