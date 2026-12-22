@@ -77,7 +77,7 @@ else
         SPARKLE_TOOLS_DIR="$PROJECT_DIR/MacTools/.build/artifacts/sparkle/Sparkle/bin"
     fi
     for tool in generate_appcast generate_keys sign_update; do
-        [ -n "$SPARKLE_TOOLS_DIR" ] && [ -x "$SPARKLE_TOOLS_DIR/$tool" ] || fail "Set SPARKLE_TOOLS_DIR to the official Sparkle 2.10.0 bin directory."
+        [ -n "$SPARKLE_TOOLS_DIR" ] && [ -x "$SPARKLE_TOOLS_DIR/$tool" ] || fail "Set SPARKLE_TOOLS_DIR to the official Sparkle 2.11.0 bin directory."
     done
     SPARKLE_ACCOUNT=${SPARKLE_KEYCHAIN_ACCOUNT:-mac-tools}
     PUBLIC_KEY=$("$SPARKLE_TOOLS_DIR/generate_keys" --account "$SPARKLE_ACCOUNT" -p) || fail "Existing Sparkle keychain key '$SPARKLE_ACCOUNT' is unavailable in this process context. Check the runner login session, unlocked keychain/search list, and access for the configured official Sparkle tools (docs/RELEASING.md). Do not regenerate or export the key."

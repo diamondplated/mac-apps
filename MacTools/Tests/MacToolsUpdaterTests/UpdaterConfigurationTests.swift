@@ -78,6 +78,7 @@ final class UpdaterConfigurationTests: XCTestCase {
         XCTAssertEqual(info["SUEnableSystemProfiling"] as? Bool, false)
         XCTAssertEqual(info["SUVerifyUpdateBeforeExtraction"] as? Bool, true)
         XCTAssertEqual(info["SURequireSignedFeed"] as? Bool, true)
+        XCTAssertEqual(info["SUAllowsPackageUpdates"] as? Bool, false)
         XCTAssertEqual(info["SUSignedFeedFailureExpirationInterval"] as? Int, 0)
         XCTAssertEqual(info["SUFeedURL"] as? String, "https://github.com/diamondplated/mac-tools-releases/releases/latest/download/appcast.xml")
         XCTAssertEqual(info["MacToolsReleasesURL"] as? String, "https://github.com/diamondplated/mac-tools-releases/releases")
