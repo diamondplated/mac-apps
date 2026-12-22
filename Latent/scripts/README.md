@@ -26,6 +26,9 @@ loader and aren't pinned yet (#41).
 | `convert_fbcnn.py` | FBCNN | Artifact Removal |
 | `convert_openclip.py` | OpenCLIP ViT-B/32 image and text encoders, plus tokenizer merges | Search |
 
+`compare_openclip.py` converts nothing for the app. It is the check to run before a new
+`open_clip_torch` goes in: `dump` once per version, then `diff` the two.
+
 To run a single converter by hand:
 
 ```bash
