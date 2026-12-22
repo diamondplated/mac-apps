@@ -108,9 +108,10 @@ final class LibraryModel: ObservableObject {
 
     func updateAll() async {
         await perform("Updating your apps…", success: "Your apps are up to date.") {
-            for app in ManagedApp.allCases {
+            // One app that needs attention must not leave the ones after it on the old version.
+            try await AppManager.forEachReportingFailures(ManagedApp.allCases) { app in
                 let state = await self.manager.inspect(app)
-                guard state.isUpdateAvailable, state.isSupported else { continue }
+                guard state.isUpdateAvailable, state.isSupported else { return }
                 self.activeApp = app
                 self.operation = "Updating \(app.name)…"
                 try await self.manager.install(app, scope: self.scope)

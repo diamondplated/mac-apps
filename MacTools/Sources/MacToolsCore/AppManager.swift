@@ -72,6 +72,15 @@ public final class AppManager {
         }, reopen: { try await self.openInstalled(app) })
     }
 
+    /// Runs `action` for every app, then throws one error that names each app that failed.
+    public static func forEachReportingFailures(_ apps: [ManagedApp], action: (ManagedApp) async throws -> Void) async throws {
+        var failures: [String] = []
+        for app in apps {
+            do { try await action(app) } catch { failures.append("\(app.name): \(error.localizedDescription)") }
+        }
+        if !failures.isEmpty { throw AppManagerError.message(failures.joined(separator: "\n\n")) }
+    }
+
     /// A failed replacement may already have restored the original bundle; restore its running state too.
     static func replaceAndRestoreRunningState(_ app: ManagedApp, wasRunning: Bool,
                                              replace: () async throws -> Void,

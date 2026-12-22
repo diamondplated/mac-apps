@@ -532,6 +532,22 @@ final class InstallationStoreTests: XCTestCase {
     }
 
     @MainActor
+    func testOneFailedUpdateDoesNotStopTheRest() async throws {
+        var updated: [ManagedApp] = []
+        do {
+            try await AppManager.forEachReportingFailures([.dockPeek, .screenWren, .sift]) { app in
+                if app != .sift { throw AppManagerError.message("Needs approval") }
+                updated.append(app)
+            }
+            XCTFail("Expected the failures to be reported")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "DockPeek: Needs approval\n\nScreenWren: Needs approval")
+        }
+        XCTAssertEqual(updated, [.sift])
+        try await AppManager.forEachReportingFailures(ManagedApp.allCases) { _ in }
+    }
+
+    @MainActor
     func testSuccessfulUpdateReopensPreviouslyRunningApp() async throws {
         var actions: [String] = []
         try await AppManager.replaceAndRestoreRunningState(.dockPeek, wasRunning: true, replace: {

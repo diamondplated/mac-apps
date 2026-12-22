@@ -15,7 +15,7 @@ MACTOOLS_PREVIOUS_APPS_FIXTURE=<1.6.0 folder> MACTOOLS_DEVELOPER_ID_APPS_FIXTURE
     swift test --package-path MacTools --filter testDeveloperIDPayloadsTakeOverAppsFromThePreviousCertificate
 ```
 
-Going back to `--local` would lock the manager out of the Developer ID apps in the same way, so do not publish a locally signed release after 1.7.0.
+Going back to `--local` would lock the manager out of the Developer ID apps in the same way, so `release.sh` refuses `--local --publish`. Installing a locally signed manager on your own Mac with `./install-app.sh` has the same effect there until the released one is back.
 
 ## Native keychain setup
 

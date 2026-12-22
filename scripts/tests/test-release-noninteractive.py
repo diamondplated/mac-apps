@@ -60,6 +60,12 @@ p.chmod(0o755)
                 self.assertEqual(result.returncode, 64)
                 self.assertFalse(self.trace.exists())
 
+    def test_local_build_cannot_be_published(self):
+        result = self.run_release('--local', '--publish')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('can no longer be published', result.stderr)
+        self.assertFalse(self.trace.exists())
+
     def test_diagnostic_success_does_not_claim_official_tool_access(self):
         result = self.run_release('--local', '--preflight', '--noninteractive')
         self.assertEqual(result.returncode, 0, result.stderr)
