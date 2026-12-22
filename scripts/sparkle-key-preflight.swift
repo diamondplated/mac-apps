@@ -21,7 +21,7 @@ func verifySparkleKey(expected: String, disableInteraction: () -> OSStatus,
     case 32:
         publicKey = try Curve25519.Signing.PrivateKey(rawRepresentation: secret).publicKey.rawRepresentation
     case 96:
-        // Sparkle 2.10.0's legacy format is the 64-byte orlp private key + public key.
+        // Sparkle 2.11.0's legacy format is the 64-byte orlp private key + public key.
         publicKey = secret.suffix(32)
     default:
         throw PreflightError.malformedKey

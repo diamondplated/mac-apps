@@ -12,7 +12,7 @@ updates:
       default-days: 7
     open-pull-requests-limit: 3
     ignore:
-      # Deliberate pin (MacTools/Package.swift, exact: "2.10.0"): the release
+      # Deliberate pin (MacTools/Package.swift, exact: "2.11.0"): the release
       # tooling and Sparkle signing key are matched to it. Weekly upkeep checks
       # Sparkle advisories; bump by hand after re-checking scripts/release.sh.
       - dependency-name: "github.com/sparkle-project/sparkle"

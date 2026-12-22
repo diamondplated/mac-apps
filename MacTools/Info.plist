@@ -28,6 +28,7 @@
     <key>SUAutomaticallyUpdate</key><false/>
     <key>SUEnableSystemProfiling</key><false/>
     <key>SUVerifyUpdateBeforeExtraction</key><true/>
+    <key>SUAllowsPackageUpdates</key><false/>
     <key>SURequireSignedFeed</key><true/>
     <key>SUSignedFeedFailureExpirationInterval</key><integer>0</integer>
 </dict>

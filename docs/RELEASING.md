@@ -1,8 +1,8 @@
 # Releasing Mac Tools
 
-Mac Tools bundles DockPeek, ScreenWren, ScrollSplit, LinkRoutes, StayLit, MixBar, RightHere, Latent, Sift, and Sparkle 2.10.0. Source lives in `diamondplated/mac-apps` (formerly `mac-tools`). Public binaries and signed update feeds live in [diamondplated/mac-tools-releases](https://github.com/diamondplated/mac-tools-releases/releases), a downloads-only repository. Ordinary `./build-app.sh` produces a universal local package; `./scripts/release.sh` prepares an isolated, verified distribution in `dist/release/`. Neither command installs apps. All CI runs on Andrew's `air` self-hosted Mac; releases run on a separate release-only runner on the same Mac (see [Release runner](#release-runner)).
+Mac Tools bundles DockPeek, ScreenWren, ScrollSplit, LinkRoutes, StayLit, MixBar, RightHere, Latent, Sift, and Sparkle 2.11.0. Source lives in `diamondplated/mac-apps` (formerly `mac-tools`). Public binaries and signed update feeds live in [diamondplated/mac-tools-releases](https://github.com/diamondplated/mac-tools-releases/releases), a downloads-only repository. Ordinary `./build-app.sh` produces a universal local package; `./scripts/release.sh` prepares an isolated, verified distribution in `dist/release/`. Neither command installs apps. All CI runs on Andrew's `air` self-hosted Mac; releases run on a separate release-only runner on the same Mac (see [Release runner](#release-runner)).
 
-Version **1.2.0**, build **3**, uses the persistent local signing certificate and is **not notarized**. The `mac-tools` Sparkle key is already in the native Keychain, and its public key is committed in the manager plist. No private key was exported. Developer ID notarization remains unavailable until the Apple credentials below are provisioned.
+Version **1.2.0**, build **3**, uses the persistent local signing certificate and is **not notarized**. The `mac-tools` Sparkle key is already in the native Keychain, and its public key is committed in the manager plist. No private key was exported. The Developer ID signing and notarization setup described below now exists, but no notarized release has been published yet.
 
 ## Native keychain setup
 
@@ -10,10 +10,10 @@ Preserve the existing credentials on Andrew's release runner. When enabling nota
 
 1. Install a valid **Developer ID Application** certificate and its private key in the runner user's login keychain. An Apple Development or self-signed certificate cannot substitute for Developer ID notarization. Set `DEVELOPER_ID_APPLICATION_IDENTITY` to that identity's name or fingerprint.
 2. Run `xcrun notarytool store-credentials mac-tools-notary` interactively and provide the Apple credentials there. Set `NOTARYTOOL_PROFILE=mac-tools-notary`. Passwords and private keys remain in the native keychain.
-3. Use the official [Sparkle 2.10.0 distribution](https://github.com/sparkle-project/Sparkle/releases/tag/2.10.0). Set `SPARKLE_TOOLS_DIR` to its `bin` directory; resolved SwiftPM artifact `bin` directories are also detected automatically. The existing key uses account `mac-tools`; `"$SPARKLE_TOOLS_DIR/generate_keys" --account mac-tools -p` prints only its public key for comparison with `SUPublicEDKey`. Keep using that key for subsequent releases. Do not generate a replacement key or commit private key material.
+3. Use the official [Sparkle 2.11.0 distribution](https://github.com/sparkle-project/Sparkle/releases/tag/2.11.0). Set `SPARKLE_TOOLS_DIR` to its `bin` directory; resolved SwiftPM artifact `bin` directories are also detected automatically. The existing key uses account `mac-tools`; `"$SPARKLE_TOOLS_DIR/generate_keys" --account mac-tools -p` prints only its public key for comparison with `SUPublicEDKey`. Keep using that key for subsequent releases. Do not generate a replacement key or commit private key material.
 4. Permit the official Sparkle signing tools to read that key when Keychain Access asks. Unattended runs need an unlocked, accessible login keychain. Never work around this by copying private keys into GitHub Secrets.
 
-The initial machine inspection found no valid Developer ID Application identity. Notarized release preflight fails until a certificate/private key and working notary profile are provisioned. A successful local package does not establish notarization.
+The `DEVELOPER_ID_APPLICATION_IDENTITY` and `NOTARYTOOL_PROFILE` repository variables have been set since December 18, 2026, so the Developer ID and notary setup exists. No notarized release has been published yet. Notarized release preflight still fails if the certificate, private key or notary profile is not usable on the runner. A successful local package does not establish notarization.
 
 Configure these nonsecret **repository variables on the private source repository**, where `.github/workflows/release.yml` runs:
 
@@ -21,15 +21,15 @@ Configure these nonsecret **repository variables on the private source repositor
 | --- | --- |
 | `MACTOOLS_RELEASE_REPOSITORY` | `diamondplated/mac-tools-releases` (also derived from the plist if unset). |
 | `LOCAL_SIGNING_IDENTITY` | Name or fingerprint of the existing persistent local certificate; required for `signedlocal` workflow runs because ignored signing files are absent from a fresh checkout. |
-| `SPARKLE_TOOLS_DIR` | Optional absolute path to the official 2.10.0 `bin` directory on the runner. Leave unset to resolve the pinned SwiftPM tools. |
-| `DEVELOPER_ID_APPLICATION_IDENTITY` | Valid Developer ID Application identity name/fingerprint, once provisioned. |
-| `NOTARYTOOL_PROFILE` | Existing native notarytool keychain profile name, once provisioned. |
+| `SPARKLE_TOOLS_DIR` | Optional absolute path to the official 2.11.0 `bin` directory on the runner. Leave unset to resolve the pinned SwiftPM tools. |
+| `DEVELOPER_ID_APPLICATION_IDENTITY` | Valid Developer ID Application identity name/fingerprint. |
+| `NOTARYTOOL_PROFILE` | Existing native notarytool keychain profile name. |
 
 The current official tool installation is `.build/sparkle-tools/bin` inside the runner's own checkout; a stable configured path avoids separate Keychain access prompts for freshly resolved copies. Certificate/private keys, Sparkle signing key, and Apple credentials stay on the runner.
 
 Configure the runner user's native `gh auth login` session with read access to the private source repository and release-write access to `diamondplated/mac-tools-releases`. The workflow intentionally uses that native session for publication: the source repository's automatic workflow token cannot publish to a separate repository. Do not add private keys or Apple passwords to GitHub Secrets.
 
-Dispatch **Release Mac Tools** with the next version and mode **signedlocal** for the current distribution. Version `1.2.0` is already published and must not be reused. The workflow defaults to **notarized**, which intentionally fails until Developer ID and the notary profile exist. The publish checkbox defaults off. The job uses `[mac-tools-release]`, the release-only runner below; no hosted runner fallback exists.
+Dispatch **Release Mac Tools** with the next version and mode **signedlocal** for the current distribution. Version `1.2.0` is already published and must not be reused. The workflow defaults to **notarized**, which fails closed if the Developer ID identity or the notary profile is unusable. The publish checkbox defaults off. The job uses `[mac-tools-release]`, the release-only runner below; no hosted runner fallback exists.
 
 ## Release runner
 
@@ -58,6 +58,8 @@ Update `CFBundleShortVersionString` (for example `1.2.0`) and increment the inte
 ./scripts/release.sh --notarized --version 1.2.0 --preflight
 ./scripts/release.sh --notarized --version 1.2.0
 ```
+
+The manager's plist sets `SUAllowsPackageUpdates` to false: each release is one `.zip` app update, so an installed copy refuses any package-based update.
 
 Notarized mode checks the Developer ID identity, authenticated notary profile, and matching Sparkle key **before building or publishing**. Every app, DockPeek included, builds from a separate source copy with the release identity and hardened runtime, and release refuses any payload whose designated requirement is not certificate-anchored. Each app is built in an isolated source copy (Latent and Sift from their tracked files only, so Latent's local model weights never ship and Sift's engine is fetched at its pinned checksum), notarized, stapled, and assessed before being embedded. Then the manager and complete Sparkle framework are signed inside out, the manager is notarized and stapled, and the final archive is regenerated. `codesign`, `stapler`, Gatekeeper, archive extraction, and Sparkle signature checks must all pass.
 
@@ -92,7 +94,7 @@ The script publishes only when explicitly passed `--publish` during a fresh rele
 ./scripts/release.sh --local --version 1.2.0 --publish
 ```
 
-Use `--notarized` instead once the Developer ID credentials are available. Once 1.2.0 is published, increment the version and build for the next release; do not overwrite its assets.
+Use `--notarized` instead to publish a Developer ID signed, notarized release. Once 1.2.0 is published, increment the version and build for the next release; do not overwrite its assets.
 
 It refuses an existing version release and checks the build number against previous release metadata/appcasts (falling back to source tags for older releases). The script uploads the ZIP, appcast, signed release notes, archive signature, checksums, and source provenance into a draft release. It finds that draft in the authenticated release list, fetches its exact ID, and checks all six assets' names, upload states, sizes, and SHA256 digests before publishing that ID and marking it latest. Failed uploads leave an unpublished draft for inspection, so the live feed cannot point at a partially uploaded release. A failed preflight or verification publishes nothing. The workflow supports the same explicit choice and stores verified artifacts even without publishing.
 
