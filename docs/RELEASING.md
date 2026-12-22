@@ -38,7 +38,7 @@ Configure these nonsecret **repository variables on the private source repositor
 | `DEVELOPER_ID_APPLICATION_IDENTITY` | Valid Developer ID Application identity name/fingerprint. |
 | `NOTARYTOOL_PROFILE` | Existing native notarytool keychain profile name. |
 
-The current official tool installation is `.build/sparkle-tools/bin` inside the runner's own checkout; a stable configured path avoids separate Keychain access prompts for freshly resolved copies. Certificate/private keys, Sparkle signing key, and Apple credentials stay on the runner.
+The current official tool installation is `.build/sparkle-tools-2.11.0/bin` inside the runner's own checkout, one folder per Sparkle version. A stable configured path avoids separate Keychain access prompts for freshly resolved copies; a new version of `generate_appcast` may still ask once. Certificate/private keys, Sparkle signing key, and Apple credentials stay on the runner.
 
 Configure the runner user's native `gh auth login` session with read access to the private source repository and release-write access to `diamondplated/mac-tools-releases`. The workflow intentionally uses that native session for publication: the source repository's automatic workflow token cannot publish to a separate repository. Do not add private keys or Apple passwords to GitHub Secrets.
 
