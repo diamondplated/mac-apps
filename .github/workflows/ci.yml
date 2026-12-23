@@ -101,27 +101,6 @@ jobs:
           path: ${{ runner.temp }}/ui-previews
           if-no-files-found: warn
           retention-days: 7
-      - name: Print small copies of the previews to the log
-        # Temporary: lets the pictures be checked from the log while this branch is in review.
-        # Comes out before the pull request is ready.
-        if: ${{ !cancelled() && !inputs.headless_core_only && !inputs.release_diagnostic_only }}
-        shell: bash
-        run: |
-          cd "$RUNNER_TEMP/ui-previews"
-          small="$RUNNER_TEMP/ui-previews-small"
-          mkdir -p "$small"
-          find . \( -name '*.png' -o -name '*.jpg' \) | sort | while IFS= read -r file; do
-            case "$file" in
-              ./screenwren/store/*) size=1400; quality=60 ;;
-              *) size=640; quality=45 ;;
-            esac
-            out="$small/$(printf '%s' "$file" | tr '/' '_').jpg"
-            sips -g pixelWidth -g pixelHeight "$file" | tail -2 | tr '\n' ' '
-            sips -Z "$size" -s format jpeg -s formatOptions "$quality" "$file" --out "$out" >/dev/null
-            printf '\nPREVIEW-BEGIN %s\n' "$file"
-            base64 -b 200 -i "$out"
-            printf 'PREVIEW-END\n'
-          done
       - name: Upload verified suite
         if: ${{ !inputs.headless_core_only && !inputs.release_diagnostic_only }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

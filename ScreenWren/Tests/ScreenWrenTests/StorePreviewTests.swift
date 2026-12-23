@@ -202,43 +202,22 @@ final class StorePreviewTests: XCTestCase {
         let redacted = try redactedCGImage(plain, in: CGRect(
             x: 850, y: CGFloat(Self.captureHeight) - (keyBaseline + 36), width: 350, height: 44))
 
-        // 1. The editor after Redact and three numbered steps. The offscreen drawing leaves out
-        // PaperKit's live markup, so the steps are flattened into the capture by the editor's own
-        // renderer, the one Copy uses, and the result is shown in a second editor.
-        let marked: CGImage
+        // 1. The editor after Redact. Numbered steps are left out on purpose: the editor's
+        // flattened image, the one Copy makes, drew their digits upside down on the runner,
+        // and that needs a look in the running app before a listing shows it.
         do {
-            let (controller, editor, canvas) = try await shownEditor(redacted)
+            let (controller, _, _) = try await shownEditor(redacted)
             defer { controller.close() }
-            var markup = try XCTUnwrap(canvas.markup)
-            for (index, marker) in ["❶", "❷", "❸"].enumerated() {
-                let side: CGFloat = 72
-                // Markup measures from the top of the capture.
-                let centre = CGFloat(Self.captureHeight) - (Self.baseline(ofRow: index) + 18)
-                let text = NSAttributedString(string: marker, attributes: [
-                    .font: NSFont.systemFont(ofSize: side * 0.72, weight: .bold),
-                    .foregroundColor: NSColor.systemRed,
-                ])
-                markup.insertNewTextbox(
-                    attributedText: text, frame: CGRect(x: 100, y: centre - side / 2, width: side, height: side))
-            }
-            canvas.markup = markup
-            try await Task.sleep(for: .milliseconds(300))
-            marked = try await editor.renderEditedImage()
-        }
-        try pngData(for: marked).write(to: folder.appendingPathComponent("capture.png"))
-        do {
-            let (controller, _, _) = try await shownEditor(marked)
-            defer { controller.close() }
-            try await Task.sleep(for: .milliseconds(600))
+            try await Task.sleep(for: .milliseconds(1_200))
             try write(
                 try XCTUnwrap(controller.window), as: "editor", number: 1,
-                title: "Mark it up. Redact what shouldn't be shared.",
-                detail: "Numbered steps, arrows, text and solid redaction in a native editor.", to: folder)
+                title: "Redact what shouldn't be shared.",
+                detail: "Crop, redact and mark up in a native editor. Redaction is solid, not a blur.", to: folder)
         }
 
         // 2. Suggested redactions, and 3. export.
         let review = RedactionReviewWindow(image: plain, actionTitle: "Approve & Copy", onApply: { _, _ in })
-        let export = ImageExportWindow(image: marked, sourceScale: 2)
+        let export = ImageExportWindow(image: redacted, sourceScale: 2)
         defer { review.close(); export.close() }
         for controller in [review as NSWindowController, export] {
             controller.window?.center()
