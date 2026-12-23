@@ -103,7 +103,7 @@ jobs:
           cd "$RUNNER_TEMP/ui-previews"
           small="$RUNNER_TEMP/ui-previews-small"
           mkdir -p "$small"
-          find . -name '*.png' | sort | while IFS= read -r file; do
+          find . \( -name '*.png' -o -name '*.jpg' \) | sort | while IFS= read -r file; do
             case "$file" in
               ./screenwren/store/*) size=1400; quality=60 ;;
               *) size=640; quality=45 ;;
