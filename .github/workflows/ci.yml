@@ -60,9 +60,47 @@ jobs:
       - name: Test manager core without app windows
         if: ${{ inputs.headless_core_only && !inputs.release_diagnostic_only }}
         run: swift test --package-path MacTools
+      - name: Ask the suites for UI previews
+        if: ${{ !inputs.headless_core_only && !inputs.release_diagnostic_only }}
+        shell: bash
+        run: |
+          # The store apps' render tests also write the pictures they draw when told where.
+          # They draw made-up data only. The folder is uploaded below, so a store listing can
+          # use pictures of the real windows without anyone driving the screen.
+          previews="$RUNNER_TEMP/ui-previews"
+          for app in screenwren mixbar righthere staylit linkroutes; do
+            mkdir -p "$previews/$app"
+          done
+          {
+            printf 'SCREENWREN_FEATURE_PREVIEWS=%s\n' "$previews/screenwren/features"
+            printf 'SCREENWREN_READINESS_PREVIEW=%s\n' "$previews/screenwren/readiness.png"
+            printf 'MIXBAR_MIXER_SNAPSHOT=%s\n' "$previews/mixbar/mixer.png"
+            printf 'MIXBAR_SETTINGS_SNAPSHOT=%s\n' "$previews/mixbar/settings.png"
+            printf 'RIGHTHERE_STORE_SNAPSHOT=%s\n' "$previews/righthere/store.png"
+            printf 'RIGHTHERE_WINDOW_SNAPSHOT=%s\n' "$previews/righthere/window.png"
+            printf 'STAYLIT_SETTINGS_SNAPSHOT=%s\n' "$previews/staylit/settings.png"
+            printf 'STAYLIT_INDICATOR_SNAPSHOT=%s\n' "$previews/staylit/indicator.png"
+            printf 'LINKROUTES_SETTINGS_SNAPSHOT=%s\n' "$previews/linkroutes/settings.png"
+          } >> "$GITHUB_ENV"
       - name: Test and package every app
         if: ${{ !inputs.headless_core_only && !inputs.release_diagnostic_only }}
         run: ./verify.sh
+      - name: Render ScreenWren's store screenshots
+        if: ${{ !cancelled() && !inputs.headless_core_only && !inputs.release_diagnostic_only }}
+        shell: bash
+        run: |
+          # Run alone, after the suites, so its windows and text recognition do not compete
+          # with them for the machine.
+          SCREENWREN_STORE_PREVIEWS="$RUNNER_TEMP/ui-previews/screenwren/store" \
+            swift test --package-path ScreenWren --filter StorePreviewTests
+      - name: Upload UI previews
+        if: ${{ !cancelled() && !inputs.headless_core_only && !inputs.release_diagnostic_only }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: UI-previews
+          path: ${{ runner.temp }}/ui-previews
+          if-no-files-found: warn
+          retention-days: 7
       - name: Upload verified suite
         if: ${{ !inputs.headless_core_only && !inputs.release_diagnostic_only }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
