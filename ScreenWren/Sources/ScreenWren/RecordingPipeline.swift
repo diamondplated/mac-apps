@@ -234,7 +234,9 @@ final class RecordingWriter: @unchecked Sendable {
         if let lastTime, time <= lastTime { return .dropped }
         if !input.isReadyForMoreMediaData {
             guard waitsForInput else { return .dropped }
-            let deadline = Date().addingTimeInterval(5)
+            // Only stops a hang: a failed encoder ends the wait through `status`, and a busy Mac
+            // can keep a healthy one waiting well past five seconds.
+            let deadline = Date().addingTimeInterval(120)
             while !input.isReadyForMoreMediaData, writer.status == .writing, Date() < deadline {
                 usleep(1_000)
             }
