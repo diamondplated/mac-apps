@@ -98,23 +98,29 @@ extension WindowService {
             var outcome = await settled { !isOpen(element, pid: pid) }
             // To AppKit each tab is a window, and closing it closes only that tab. The next
             // one then comes forward as a window of its own; anything else that opens is not ours.
+            let elements = Set(tabs.compactMap(\.axElement))
+            func newcomer() -> AXUIElement? {
+                guard let place else { return nil }
+                return openWindows(of: pid)?.first { !others.contains($0) && topEdge(of: $0) == place }
+            }
             var closed = tabs.isEmpty ? 0 : 1
             while outcome == .done, closed < tabs.count {
                 var next: AXUIElement?
                 _ = await settled(limit: 0.6) {
-                    next = tabs.lazy.compactMap { tab in tab.axElement.flatMap { frontWindow(holding: $0, pid: pid) } }.first
+                    next = frontWindow(holding: elements, pid: pid)
                     if next == nil, closed == tabs.count - 1 {
                         // The last one has no strip any more: know it by its place and title.
-                        next = openWindows(of: pid)?.first { window in
-                            !others.contains(window) && topEdge(of: window) == place
-                                && tabs.contains { $0.fullTitle == attribute(kAXTitleAttribute, of: window) as? String }
+                        next = newcomer().flatMap { window in
+                            let title = attribute(kAXTitleAttribute, of: window) as? String
+                            return tabs.contains { $0.fullTitle == title } ? window : nil
                         }
                     }
                     return next != nil
                 }
                 guard let front = next else {
-                    // Tabs the app draws itself went with the window.
-                    return tabs.allSatisfy { $0.axElement.map(isGone) ?? true } ? .done : .needsAttention
+                    // Tabs the app draws itself went with the window. A window in its place that
+                    // cannot be told for certain is left for the user to look at.
+                    return newcomer() == nil ? .done : .needsAttention
                 }
                 guard pressCloseButton(of: front) else { return .failed }
                 outcome = await settled { !isOpen(front, pid: pid) }
@@ -162,36 +168,40 @@ extension WindowService {
     /// Nil unless changing tabs changed the window: only AppKit's own tabs do that, and for
     /// any others the window's close button would take every tab with it.
     private static func bringForward(_ tab: TabInfo, pid: pid_t) async -> (window: AXUIElement, previous: TabInfo?)? {
-        guard let element = tab.axElement, let start = frontWindow(holding: element, pid: pid) else { return nil }
+        guard let element = tab.axElement, let start = frontWindow(holding: [element], pid: pid) else { return nil }
         let strip = TabService.tabs(in: start)
-        let previous = strip.first { $0.isSelected && $0.axElement != element }
-        // The front tab proves nothing by itself, so step to a neighbour and back.
-        if previous == nil {
-            guard let other = strip.first(where: { $0.axElement != element }),
-                  await window(afterSelecting: other, insteadOf: start, pid: pid) != nil else { return nil }
-            guard TabService.select(tab), await settled({ isFront(element) }) == .done,
-                  let window = frontWindow(holding: element, pid: pid) else { return nil }
-            return (window, nil)
+        if let previous = strip.first(where: { $0.isSelected && $0.axElement != element }) {
+            if let own = await window(afterSelecting: tab, insteadOf: start, pid: pid) { return (own, previous) }
+            TabService.select(previous)
+            return nil
         }
-        return await window(afterSelecting: tab, insteadOf: start, pid: pid).map { ($0, previous) }
+        // The front tab proves nothing by itself, so step to a neighbour and back.
+        guard let other = strip.first(where: { $0.axElement != element }) else { return nil }
+        guard let neighbour = await window(afterSelecting: other, insteadOf: start, pid: pid),
+              let own = await window(afterSelecting: tab, insteadOf: neighbour, pid: pid) else {
+            TabService.select(tab)
+            return nil
+        }
+        return (own, nil)
     }
 
-    private static func window(afterSelecting tab: TabInfo, insteadOf start: AXUIElement, pid: pid_t) async -> AXUIElement? {
+    /// The window holding a tab once it is in front, or nil if that is still the one before.
+    private static func window(afterSelecting tab: TabInfo, insteadOf before: AXUIElement, pid: pid_t) async -> AXUIElement? {
         guard let element = tab.axElement, TabService.select(tab), await settled({ isFront(element) }) == .done else { return nil }
         var found: AXUIElement?
         _ = await settled(limit: 0.5) {
-            found = frontWindow(holding: element, pid: pid)
-            return found != nil && found != start
+            found = frontWindow(holding: [element], pid: pid)
+            return found != nil && found != before
         }
-        return found == start ? nil : found
+        return found == before ? nil : found
     }
 
     private static func isFront(_ tab: AXUIElement) -> Bool {
         (attribute(kAXValueAttribute, of: tab) as? NSNumber)?.boolValue ?? false
     }
 
-    private static func frontWindow(holding tab: AXUIElement, pid: pid_t) -> AXUIElement? {
-        openWindows(of: pid)?.first { TabService.tabs(in: $0).contains { $0.axElement == tab } }
+    private static func frontWindow(holding tabs: Set<AXUIElement>, pid: pid_t) -> AXUIElement? {
+        openWindows(of: pid)?.first { TabService.tabs(in: $0).contains { $0.axElement.map(tabs.contains) ?? false } }
     }
 
     /// Where a window's top edge is. Its height changes when the tab strip comes and goes.
