@@ -17,26 +17,28 @@ final class FixtureApp {
     let app = NSApplication.shared
     app.setActivationPolicy(CommandLine.arguments.contains("--in-dock") ? .regular : .accessory)
     let reluctant = Reluctant()
-    func open(_ title: String, x: CGFloat, y: CGFloat = 560, tabbing: NSWindow.TabbingMode = .disallowed) -> NSWindow {
+    func open(_ title: String, x: CGFloat, y: CGFloat = 560, tabGroup: String? = nil) -> NSWindow {
         let window = NSWindow(
             contentRect: NSRect(x: x, y: y, width: 420, height: 260),
             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false
         )
         window.title = title
         window.isReleasedWhenClosed = false
-        window.tabbingMode = tabbing
+        window.tabbingMode = tabGroup == nil ? .disallowed : .preferred
+        // Without its own name, a second group would join the first.
+        if let tabGroup { window.tabbingIdentifier = tabGroup }
         window.orderFrontRegardless()
         return window
     }
     let plain = open("Plain", x: 60)
     let unsaved = open("Unsaved", x: 500)
     unsaved.delegate = reluctant
-    let tabs = ["One", "Two", "Three"].map { open($0, x: 940, tabbing: .preferred) }
+    let tabs = ["One", "Two", "Three"].map { open($0, x: 940, tabGroup: "numbers") }
     tabs[0].addTabbedWindow(tabs[1], ordered: .above)
     tabs[1].addTabbedWindow(tabs[2], ordered: .above)
     tabs[0].makeKeyAndOrderFront(nil)
     if !CommandLine.arguments.contains("--in-dock") {
-        let pair = ["Four", "Five"].map { open($0, x: 60, y: 240, tabbing: .preferred) }
+        let pair = ["Four", "Five"].map { open($0, x: 60, y: 240, tabGroup: "pair") }
         pair[0].addTabbedWindow(pair[1], ordered: .above)
         pair[0].makeKeyAndOrderFront(nil)
         let settings = open("Settings", x: 500, y: 240)
@@ -116,6 +118,9 @@ final class FixtureApp {
             }
             try await Task.sleep(nanoseconds: 50_000_000)
         }
-        throw XCTestError(.timeoutWhileWaiting)
+        let open = WindowService.accessibilityWindows(for: pid).map { "\($0.title) \(TabService.tabs(in: $0.element).map(\.title))" }
+        throw Missing(description: "No window \"\(title)\" with \(tabs) tabs or more among \(open)")
     }
+
+    private struct Missing: Error, CustomStringConvertible { let description: String }
 }

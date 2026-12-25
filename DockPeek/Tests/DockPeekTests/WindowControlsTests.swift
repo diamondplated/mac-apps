@@ -144,6 +144,7 @@ final class WindowControlsIntegrationTests: XCTestCase {
 
     func testClosingTheTabInFrontLeavesTheOthers() async throws {
         let target = try await window("Four", tabs: 2)
+        XCTAssertEqual(target.tabs.map(\.title), ["Four", "Five"])
         let tab = try XCTUnwrap(target.tabs.first { $0.title == "Four" })
         XCTAssertTrue(tab.isSelected)
         let outcome = await WindowService.shared.perform(.closeTab(tab), on: target)
@@ -195,7 +196,8 @@ final class BrowserTabCloseTests: XCTestCase {
             for _ in 0..<100 {
                 for found in WindowService.accessibilityWindows(for: chrome.processIdentifier) {
                     let tabs = TabService.tabs(in: found.element, bundleIdentifier: "com.google.Chrome")
-                    guard tabs.count == count else { continue }
+                    // A tab is "Untitled" until its page has loaded.
+                    guard tabs.count == count, !tabs.contains(where: { $0.title == "Untitled" }) else { continue }
                     return WindowInfo(
                         id: found.id, pid: chrome.processIdentifier, title: found.title, bounds: found.bounds, thumbnail: nil,
                         appIcon: nil, axElement: found.element, isMinimized: false, tabs: tabs, controls: found.controls
