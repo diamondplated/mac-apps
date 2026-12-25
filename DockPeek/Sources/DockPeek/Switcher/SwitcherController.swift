@@ -6,6 +6,8 @@ final class SwitcherController {
     /// A quick ⌥Tab released within this time switches without showing the panel.
     static let showDelay: TimeInterval = 0.15
 
+    /// A new ⌥Tab has started. Main thread.
+    var onBegin: (() -> Void)?
     private let panel = SwitcherPanel()
     private let model = SwitcherModel()
     private let windowService = WindowService.shared
@@ -15,6 +17,9 @@ final class SwitcherController {
     private var captureTask: Task<Void, Never>?
     private var modifierWatch: Timer?
     private var capturesThumbnails = false
+    private var throttle = ControlThrottle()
+    /// A session that ended with no window chosen, because its last one was being closed.
+    private var stayedPut: UUID?
     /// A session whose ⌥ was released before its window list arrived. It still switches
     /// when the list arrives, even if a new ⌥Tab has started in the meantime.
     private var deferred: (id: UUID, session: SwitcherSession)?
@@ -76,14 +81,79 @@ final class SwitcherController {
         case .row(let rows):
             session?.moveRow(by: rows, columns: model.columns)
             publishHighlight()
+        case .close: performOnHighlight { _ in .close }
+        case .minimize: performOnHighlight { $0.candidate.isMinimized ? .restore : .minimize }
         case .commit: commit()
         case .cancel: finish()
+        }
+    }
+
+    // MARK: - Window controls
+
+    private func performOnHighlight(_ control: (SwitcherEntry) -> WindowControl) {
+        // Only what the user can see: before the panel is up there is no telling which window this is.
+        guard session?.wasShown == true, let index = session?.highlight, model.entries.indices.contains(index) else { return }
+        let entry = model.entries[index]
+        perform(control(entry), on: entry)
+    }
+
+    /// Works a window's own controls from its card. The panel stays up for the next one.
+    private func perform(_ control: WindowControl, on entry: SwitcherEntry) {
+        guard session?.wasShown == true, !model.busy.contains(entry.id),
+              throttle.admit(at: ProcessInfo.processInfo.systemUptime) else { return }
+        if case .fullScreen = control {
+            finish()
+            raise(entry)
+            Task { [windowService] in _ = await windowService.perform(control, on: entry.windowInfo) }
+            return
+        }
+        let id = sessionID
+        model.busy.insert(entry.id)
+        if let index = model.entries.firstIndex(where: { $0.id == entry.id }) {
+            if case .restore = control { session?.leftAsItWas(index) } else { session?.dealtWith(index) }
+        }
+        Task { @MainActor [weak self, windowService] in
+            let outcome = await windowService.perform(control, on: entry.windowInfo)
+            if outcome == .failed { NSSound.beep() }
+            guard let self else { return }
+            guard self.sessionID == id else {
+                // ⌥ was released meanwhile. If that chose another window, the choice stands;
+                // if it chose none, the app's question is what the user is waiting for.
+                if outcome == .needsAttention, self.stayedPut == id { self.raise(entry) }
+                return
+            }
+            self.model.busy.remove(entry.id)
+            switch outcome {
+            case .failed:
+                if let index = self.model.entries.firstIndex(where: { $0.id == entry.id }) { self.session?.leftAsItWas(index) }
+            case .needsAttention:
+                self.finish()
+                self.raise(entry)
+            case .done: self.applied(control, to: entry)
+            }
+        }
+    }
+
+    private func applied(_ control: WindowControl, to entry: SwitcherEntry) {
+        guard let index = model.entries.firstIndex(where: { $0.id == entry.id }) else { return }
+        switch control {
+        case .close:
+            model.entries.remove(at: index)
+            guard session?.remove(index) == true else { return finish() }
+            throttle.contentChanged(at: ProcessInfo.processInfo.systemUptime)
+            publishHighlight()
+            showPanel()
+        case .minimize: model.entries[index].candidate.isMinimized = true
+        case .restore: model.entries[index].candidate.isMinimized = false
+        case .fullScreen, .closeTab: break
         }
     }
 
     private func begin(forward: Bool) {
         // The router has just started this session; keep it active.
         finish(resettingRouter: false)
+        stayedPut = nil
+        onBegin?()
         let id = UUID()
         sessionID = id
         session = SwitcherSession(forward: forward)
@@ -122,6 +192,7 @@ final class SwitcherController {
         guard sessionID == id, var session else { return }
         model.entries = entries
         model.thumbnails = cached
+        model.busy = []
         let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let outcome = session.load(count: entries.count, currentIndex: SwitcherOrdering.currentIndex(of: entries.map(\.candidate), frontmostPID: frontmost))
         self.session = session
@@ -145,7 +216,11 @@ final class SwitcherController {
     }
 
     private func showPanel() {
-        panel.show(model: model) { [weak self] index in self?.select(index) }
+        panel.show(
+            model: model,
+            onSelect: { [weak self] index in self?.select(index) },
+            onControl: { [weak self] control, entry in self?.perform(control, on: entry) }
+        )
     }
 
     private func publishHighlight() {
@@ -168,6 +243,7 @@ final class SwitcherController {
             return
         }
         if let index, model.entries.indices.contains(index) { raise(model.entries[index]) }
+        if index == nil { stayedPut = sessionID }
         finish()
     }
 
@@ -196,6 +272,7 @@ final class SwitcherController {
             guard let self, self.sessionID == ended else { return }
             self.model.entries = []
             self.model.thumbnails = [:]
+            self.model.busy = []
             self.model.highlight = nil
         }
     }

@@ -4,6 +4,8 @@ import ApplicationServices
 /// Owns the Dock click tap: installs it only while at least one Dock action is on,
 /// listens only for the event types those actions need, and acts on the main thread.
 final class DockClickController {
+    /// A click on a Dock icon was turned into an action. Main thread.
+    var onPress: (() -> Void)?
     private let hitTester = DockHitTester()
     private let windowService = WindowService.shared
     private var tap: EventTap?
@@ -172,10 +174,12 @@ final class DockClickController {
     private func perform(_ action: DockClickAction) {
         switch action {
         case .hide(let pid):
+            onPress?()
             // Recheck: the app must still be the frontmost one.
             guard let app = NSRunningApplication(processIdentifier: pid), app.isActive || NSWorkspace.shared.frontmostApplication == app else { return }
             app.hide()
         case .newWindow(let pid):
+            onPress?()
             guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { return }
             windowService.activate(app)
             // ⌘N goes to that app's process only, never to whatever else is frontmost.

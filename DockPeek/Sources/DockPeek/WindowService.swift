@@ -18,6 +18,7 @@ public struct WindowInfo: Identifiable, @unchecked Sendable {
     public let isMinimized: Bool
     public let isOnScreen: Bool
     public let tabs: [TabInfo]
+    public let controls: WindowControls
 
     public init(
         id: CGWindowID,
@@ -29,7 +30,8 @@ public struct WindowInfo: Identifiable, @unchecked Sendable {
         axElement: AXUIElement?,
         isMinimized: Bool = false,
         isOnScreen: Bool = true,
-        tabs: [TabInfo] = []
+        tabs: [TabInfo] = [],
+        controls: WindowControls = .none
     ) {
         self.id = id
         self.pid = pid
@@ -41,6 +43,7 @@ public struct WindowInfo: Identifiable, @unchecked Sendable {
         self.isMinimized = isMinimized
         self.isOnScreen = isOnScreen
         self.tabs = tabs
+        self.controls = controls
     }
 }
 
@@ -112,6 +115,7 @@ public class WindowService {
         let subrole: String
         let isMinimized: Bool
         let bounds: CGRect
+        let controls: WindowControls
     }
 
     /// An app's windows as Accessibility reports them, front to back, unfiltered.
@@ -127,7 +131,10 @@ public class WindowService {
         var axWindowsValue: AnyObject?
         guard AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &axWindowsValue) == .success,
               let axWindows = axWindowsValue as? [AXUIElement] else { return nil }
-        let attributes = [kAXTitleAttribute, kAXSubroleAttribute, kAXMinimizedAttribute, kAXPositionAttribute, kAXSizeAttribute] as CFArray
+        let attributes = [
+            kAXTitleAttribute, kAXSubroleAttribute, kAXMinimizedAttribute, kAXPositionAttribute, kAXSizeAttribute,
+            kAXCloseButtonAttribute, kAXMinimizeButtonAttribute, "AXFullScreenButton", "AXFullScreen"
+        ] as CFArray
         return axWindows.map { axWin in
             if let timeout { AXUIElementSetMessagingTimeout(axWin, timeout) }
             var values: CFArray?
@@ -145,9 +152,20 @@ public class WindowService {
                     bounds = CGRect(origin: point, size: extent)
                 }
             }
+            // A missing attribute comes back as an error value, not as nothing.
+            func hasButton(_ index: Int) -> Bool {
+                value(index).map { CFGetTypeID($0 as CFTypeRef) == AXUIElementGetTypeID() } ?? false
+            }
+            let controls = WindowControls(
+                canClose: hasButton(5), canMinimize: hasButton(6), canFullScreen: hasButton(7),
+                isFullScreen: (value(8) as? Bool) ?? false
+            )
             var winID: CGWindowID = 0
             _ = _AXUIElementGetWindow(axWin, &winID)
-            return AXWindow(element: axWin, id: winID, title: title, subrole: value(1) as? String ?? "", isMinimized: isMinimized, bounds: bounds)
+            return AXWindow(
+                element: axWin, id: winID, title: title, subrole: value(1) as? String ?? "",
+                isMinimized: isMinimized, bounds: bounds, controls: controls
+            )
         }
     }
 
@@ -181,6 +199,15 @@ public class WindowService {
             guard !Task.isCancelled else { return }
             guard let window = windows[id], let image = await captureThumbnail(for: window) else { continue }
             await onImage(id, image)
+        }
+    }
+
+    /// Keeps the pictures of these windows current until the task is cancelled.
+    func streamThumbnails(for ids: [CGWindowID], onImage: @escaping @MainActor (CGWindowID, NSImage) -> Void) async {
+        guard !ids.isEmpty else { return }
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            await captureThumbnails(for: ids, onImage: onImage)
         }
     }
 
@@ -271,7 +298,8 @@ public class WindowService {
                     axElement: item.element,
                     isMinimized: item.isMinimized, // Strictly only true if AXMinimized was true!
                     isOnScreen: isOnScreen,
-                    tabs: showsTabs ? TabService.tabs(in: item.element, bundleIdentifier: bundleIdentifier) : []
+                    tabs: showsTabs ? TabService.tabs(in: item.element, bundleIdentifier: bundleIdentifier) : [],
+                    controls: item.controls
                 ))
             }
         } else {
@@ -429,15 +457,5 @@ public class WindowService {
         // identify a different tab after closing, reordering, or duplicate titles.
         raiseWindow(window)
         return TabService.select(tab)
-    }
-
-    /// Close a window via Accessibility action
-    public func closeWindow(_ window: WindowInfo) {
-        guard let axWindow = window.axElement else { return }
-        var closeButtonValue: AnyObject?
-        if AXUIElementCopyAttributeValue(axWindow, kAXCloseButtonAttribute as CFString, &closeButtonValue) == .success,
-           let closeButton = closeButtonValue {
-            AXUIElementPerformAction(closeButton as! AXUIElement, kAXPressAction as CFString)
-        }
     }
 }

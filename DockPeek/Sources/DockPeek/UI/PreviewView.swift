@@ -43,33 +43,55 @@ func hoverEase(_ reduceMotion: Bool) -> Animation? {
     reduceMotion ? nil : .easeOut(duration: 0.15)
 }
 
-public struct PreviewView: View {
-    public let appName: String
-    public let appIcon: NSImage?
-    public let windows: [WindowInfo]
-    public let onSelectWindow: (WindowInfo) -> Void
-    public let onCloseWindow: (WindowInfo) -> Void
-    public let onSelectTab: (TabInfo, WindowInfo) -> Void
+/// What a preview's cards can do. Everything defaults to nothing, for rendering tests.
+struct PreviewActions {
+    var select: (WindowInfo) -> Void = { _ in }
+    var control: (WindowControl, WindowInfo) -> Void = { _, _ in }
+    var selectTab: (TabInfo, WindowInfo) -> Void = { _, _ in }
+    /// Asked when the pointer reaches a tab, not for every tab up front.
+    var canCloseTab: (TabInfo) async -> Bool = { _ in false }
+}
+
+/// What changes while a preview is open, without its windows being read again.
+final class PreviewLiveState: ObservableObject {
+    @Published var images: [CGWindowID: NSImage] = [:]
+    /// Windows whose app is still acting on a control.
+    @Published var busy = Set<CGWindowID>()
+
+    func reset() {
+        images = [:]
+        busy = []
+    }
+}
+
+struct PreviewView: View {
+    let appName: String
+    let appIcon: NSImage?
+    let windows: [WindowInfo]
+    let actions: PreviewActions
+    @ObservedObject var live: PreviewLiveState
     private let tabListHeight: CGFloat
+    private let pinnedHover: CGWindowID?
     @State private var hoveredWindowID: CGWindowID?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    public init(
+    /// `pinnedHover` draws one card as if the pointer were on it, for rendering tests.
+    init(
         appName: String,
         appIcon: NSImage?,
         windows: [WindowInfo],
         tabListHeight: CGFloat = 160,
-        onSelectWindow: @escaping (WindowInfo) -> Void,
-        onCloseWindow: @escaping (WindowInfo) -> Void,
-        onSelectTab: @escaping (TabInfo, WindowInfo) -> Void = { _, _ in }
+        live: PreviewLiveState = PreviewLiveState(),
+        actions: PreviewActions = PreviewActions(),
+        pinnedHover: CGWindowID? = nil
     ) {
         self.appName = appName
         self.appIcon = appIcon
         self.windows = windows
         self.tabListHeight = tabListHeight
-        self.onSelectWindow = onSelectWindow
-        self.onCloseWindow = onCloseWindow
-        self.onSelectTab = onSelectTab
+        self.live = live
+        self.actions = actions
+        self.pinnedHover = pinnedHover
     }
 
     private var countLabel: String {
@@ -78,7 +100,7 @@ public struct PreviewView: View {
         return tabs > 0 ? "\(windowCount) · \(tabs) tab\(tabs == 1 ? "" : "s")" : windowCount
     }
 
-    public var body: some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 if let icon = appIcon {
@@ -103,31 +125,28 @@ public struct PreviewView: View {
                 HStack(alignment: .top, spacing: 12) {
                     ForEach(windows) { win in
                         windowCard(for: win)
+                            .transition(.scale(scale: 0.85).combined(with: .opacity))
                     }
                 }
+                .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: windows.map(\.id))
                 .padding(.horizontal, 12)
                 .padding(.bottom, 12)
             }
         }
-        .background(
-            roundedShape(PreviewRadius.panel)
-                .fill(.regularMaterial)
-                .overlay(roundedShape(PreviewRadius.panel).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1))
-        )
-        // The window draws the shadow, so nothing here is clipped by the panel bounds.
-        .clipShape(roundedShape(PreviewRadius.panel))
+        .floatingPanelSurface()
     }
 
     private func windowCard(for win: WindowInfo) -> some View {
-        let isHovered = hoveredWindowID == win.id
+        let isHovered = (pinnedHover ?? hoveredWindowID) == win.id
+        let isBusy = live.busy.contains(win.id)
         let width = PreviewLayout.contentWidth(for: win)
         let title = win.title.isEmpty ? appName : win.title
 
         return VStack(spacing: 6) {
-            ZStack(alignment: .topTrailing) {
-                Button { onSelectWindow(win) } label: {
+            ZStack(alignment: .topLeading) {
+                Button { actions.select(win) } label: {
                     VStack(spacing: 6) {
-                        WindowThumbnail(window: win)
+                        WindowThumbnail(thumbnail: live.images[win.id] ?? win.thumbnail, appIcon: win.appIcon, isMinimized: win.isMinimized)
                             .frame(width: width, height: 135)
                             .overlay(
                                 roundedShape(PreviewRadius.control)
@@ -145,20 +164,13 @@ public struct PreviewView: View {
                 .buttonStyle(.plain)
                 .help("Show window: \(title)")
 
-                Button { onCloseWindow(win) } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .symbolRenderingMode(.palette)
-                        .foregroundStyle(Color.primary, Color(nsColor: .windowBackgroundColor))
-                        .font(.title3)
-                        .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
+                if !win.controls.isEmpty {
+                    WindowLights(controls: win.controls, isMinimized: win.isMinimized, onControl: { actions.control($0, win) }, startsHovered: pinnedHover == win.id)
+                        .padding(6)
+                        .opacity(isHovered ? 1 : 0)
+                        .allowsHitTesting(isHovered)
+                        .accessibilityHidden(!isHovered)
                 }
-                .buttonStyle(.plain)
-                .help("Close window")
-                .accessibilityLabel("Close window")
-                .padding(6)
-                .opacity(isHovered ? 1 : 0)
-                .allowsHitTesting(isHovered)
-                .accessibilityHidden(!isHovered)
             }
 
             if !win.tabs.isEmpty {
@@ -173,8 +185,13 @@ public struct PreviewView: View {
                     .frame(height: 14)
                     ScrollView(.vertical) {
                         LazyVStack(spacing: 0) {
-                            ForEach(win.tabs) { tab in
-                                TabRow(tab: tab) { onSelectTab(tab, win) }
+                            ForEach(win.tabs, id: \.rowID) { tab in
+                                TabRow(
+                                    tab: tab,
+                                    canClose: { await actions.canCloseTab(tab) },
+                                    onSelect: { actions.selectTab(tab, win) },
+                                    onClose: { actions.control(.closeTab(tab), win) }
+                                )
                             }
                         }
                     }
@@ -188,7 +205,10 @@ public struct PreviewView: View {
             roundedShape(PreviewRadius.card)
                 .fill(Color.primary.opacity(isHovered ? 0.08 : 0))
         )
+        .opacity(isBusy ? 0.45 : 1)
+        .allowsHitTesting(!isBusy)
         .animation(hoverEase(reduceMotion), value: isHovered)
+        .animation(hoverEase(reduceMotion), value: isBusy)
         .onHover { hovering in
             if hovering {
                 hoveredWindowID = win.id
@@ -201,8 +221,11 @@ public struct PreviewView: View {
 
 private struct TabRow: View {
     let tab: TabInfo
+    let canClose: () async -> Bool
     let onSelect: () -> Void
+    let onClose: () -> Void
     @State private var isHovered = false
+    @State private var showsClose = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var fill: Color {
@@ -223,7 +246,7 @@ private struct TabRow: View {
                     .font(.subheadline.weight(tab.isSelected ? .semibold : .regular))
                     .lineLimit(1)
                     .truncationMode(.tail)
-                Spacer(minLength: 0)
+                Spacer(minLength: showsClose ? 22 : 0)
             }
             .padding(.horizontal, 7)
             .frame(height: PreviewLayout.tabRowHeight)
@@ -234,7 +257,29 @@ private struct TabRow: View {
         .help(tab.fullTitle)
         .accessibilityLabel(tab.fullTitle)
         .accessibilityValue(tab.isSelected ? "Active tab" : "")
+        .overlay(alignment: .trailing) {
+            if showsClose {
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: PreviewLayout.tabRowHeight)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Close tab")
+                .accessibilityLabel("Close tab \(tab.title)")
+            }
+        }
         .animation(hoverEase(reduceMotion), value: isHovered)
         .onHover { isHovered = $0 }
+        .task(id: isHovered) {
+            guard isHovered else {
+                showsClose = false
+                return
+            }
+            let closes = await canClose()
+            if !Task.isCancelled { showsClose = closes }
+        }
     }
 }

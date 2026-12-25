@@ -26,6 +26,63 @@ final class PreviewPanelTests: XCTestCase {
         wait(for: [hidden], timeout: 2)
     }
 
+    func testAPreviewOnItsWayOutLetsClicksThrough() throws {
+        let screen = try XCTUnwrap(NSScreen.screens.first)
+        let panel = PreviewPanel()
+        defer { panel.orderOut(nil) }
+        let item = HoveredDockItem(
+            pid: 1, title: "Preview test", icon: nil,
+            frame: CGRect(x: screen.frame.midX, y: screen.visibleFrame.minY, width: 64, height: 64), orientation: .bottom
+        )
+        let window = WindowInfo(id: 1, pid: 1, title: "Preview test", bounds: .zero, thumbnail: nil, appIcon: nil, axElement: nil)
+        panel.show(dockItem: item, windows: [window])
+        panel.alphaValue = 1
+        XCTAssertTrue(panel.isShowing)
+        XCTAssertFalse(panel.ignoresMouseEvents)
+        panel.hide()
+        XCTAssertFalse(panel.isShowing)
+        XCTAssertTrue(panel.ignoresMouseEvents, "It is still fading, over the window the click is for")
+        panel.show(dockItem: item, windows: [window])
+        XCTAssertFalse(panel.ignoresMouseEvents)
+    }
+
+    func testLightsTakeTheClickAndTheRestOfTheCardShowsTheWindow() throws {
+        var pressed: [String] = []
+        let actions = PreviewActions(
+            select: { _ in pressed.append("select") },
+            control: { control, _ in
+                switch control {
+                case .close: pressed.append("close")
+                case .minimize: pressed.append("minimize")
+                case .fullScreen: pressed.append("fullScreen")
+                default: pressed.append("other")
+                }
+            }
+        )
+        let window = WindowInfo(id: 1, pid: 1, title: "Editor", bounds: .zero, thumbnail: nil, appIcon: nil, axElement: nil, controls: .all)
+        let size = PreviewLayout(windows: [window], availableSize: CGSize(width: 1000, height: 800)).size
+        let host = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+        host.isReleasedWhenClosed = false
+        // SwiftUI only answers clicks in a window that is on screen.
+        host.alphaValue = 0.01
+        host.orderFrontRegardless()
+        defer { host.orderOut(nil) }
+        host.contentView = NSHostingView(rootView: PreviewView(appName: "Editor", appIcon: nil, windows: [window], actions: actions, pinnedHover: 1))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        // Measured from the top left: the red light, then one target width apart, then the picture.
+        for (x, y) in [(39.0, 66.0), (63.0, 66.0), (87.0, 66.0), (123.0, 140.0)] {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                host.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(
+                    with: type, location: NSPoint(x: x, y: size.height - y), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: host.windowNumber, context: nil,
+                    eventNumber: 0, clickCount: 1, pressure: 1
+                )))
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        XCTAssertEqual(pressed, ["close", "minimize", "fullScreen", "select"])
+    }
+
     func testNewPreviewSurvivesPreviousHideCompletion() throws {
         let screen = try XCTUnwrap(NSScreen.screens.first)
         let panel = PreviewPanel()
@@ -39,10 +96,10 @@ final class PreviewPanelTests: XCTestCase {
             id: 1, pid: 1, title: "Preview test", bounds: .zero,
             thumbnail: nil, appIcon: nil, axElement: nil, isMinimized: false
         )
-        panel.show(dockItem: item, windows: [window], onSelect: { _ in }, onClose: { _ in })
+        panel.show(dockItem: item, windows: [window])
         panel.alphaValue = 1
         panel.hide()
-        panel.show(dockItem: item, windows: [window], onSelect: { _ in }, onClose: { _ in })
+        panel.show(dockItem: item, windows: [window])
 
         let visible = expectation(description: "New preview stays visible after old fade-out")
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
@@ -86,7 +143,7 @@ final class PreviewPanelTests: XCTestCase {
         let tabs = titles.enumerated().map { TabInfo(title: $0.element, isSelected: $0.offset == 1, axElement: nil) }
         let window = WindowInfo(id: 1, pid: 1, title: "Design notes", bounds: .zero, thumbnail: nil, appIcon: nil, axElement: nil, tabs: tabs)
         let item = HoveredDockItem(pid: 1, title: "Browser", icon: nil, frame: CGRect(x: screen.frame.midX, y: screen.visibleFrame.minY, width: 64, height: 64), orientation: .bottom)
-        panel.show(dockItem: item, windows: [window], onSelect: { _ in }, onClose: { _ in })
+        panel.show(dockItem: item, windows: [window])
         let view = try XCTUnwrap(panel.contentView)
         view.layoutSubtreeIfNeeded()
         XCTAssertEqual(panel.frame.height, PreviewLayout.baseHeight + PreviewLayout.tabHeaderHeight + 5 * PreviewLayout.tabRowHeight)
@@ -112,16 +169,16 @@ final class PreviewPanelTests: XCTestCase {
         let titles = ["Project overview", "Design notes", "A long tab title that should truncate cleanly", "Pull requests", "Documentation", "Release notes"]
         let tabs = titles.enumerated().map { TabInfo(title: $0.element, isSelected: $0.offset == 1, axElement: nil) }
         let windows = [
-            WindowInfo(id: 1, pid: 1, title: "Design notes", bounds: .zero, thumbnail: thumbnail(.systemIndigo), appIcon: icon, axElement: nil),
+            WindowInfo(id: 1, pid: 1, title: "Design notes", bounds: .zero, thumbnail: thumbnail(.systemIndigo), appIcon: icon, axElement: nil, controls: .all),
             WindowInfo(id: 2, pid: 1, title: "Minimized window", bounds: .zero, thumbnail: nil, appIcon: icon, axElement: nil, isMinimized: true),
-            WindowInfo(id: 3, pid: 1, title: "Inbox", bounds: .zero, thumbnail: thumbnail(.systemTeal), appIcon: icon, axElement: nil, isMinimized: true)
+            WindowInfo(id: 3, pid: 1, title: "Inbox", bounds: .zero, thumbnail: thumbnail(.systemTeal), appIcon: icon, axElement: nil, isMinimized: true, controls: .all)
         ]
-        let withTabs = windows.map { WindowInfo(id: $0.id, pid: 1, title: $0.title, bounds: .zero, thumbnail: $0.thumbnail, appIcon: icon, axElement: nil, isMinimized: $0.isMinimized, tabs: $0.id == 1 ? tabs : []) }
-        for (name, set) in [("windows", windows), ("tabs", withTabs)] {
+        let withTabs = windows.map { WindowInfo(id: $0.id, pid: 1, title: $0.title, bounds: .zero, thumbnail: $0.thumbnail, appIcon: icon, axElement: nil, isMinimized: $0.isMinimized, tabs: $0.id == 1 ? tabs : [], controls: $0.controls) }
+        for (name, set, hover) in [("windows", windows, CGWindowID(3)), ("tabs", withTabs, CGWindowID(1))] {
             let layout = PreviewLayout(windows: set, availableSize: CGSize(width: 1400, height: 900))
             for (mode, appearance) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
-                let view = PreviewView(appName: "Browser", appIcon: icon, windows: set, tabListHeight: layout.tabListHeight, onSelectWindow: { _ in }, onCloseWindow: { _ in })
-                let hosting = NSHostingView(rootView: view)
+                let view = PreviewView(appName: "Browser", appIcon: icon, windows: set, tabListHeight: layout.tabListHeight, pinnedHover: hover)
+                let hosting = NSHostingView(rootView: view.environment(\.usesPlainPanelSurface, true))
                 hosting.appearance = NSAppearance(named: appearance)
                 hosting.frame = NSRect(origin: .zero, size: layout.size)
                 hosting.layoutSubtreeIfNeeded()

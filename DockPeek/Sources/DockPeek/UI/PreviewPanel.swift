@@ -43,6 +43,14 @@ public class PreviewPanel: NSPanel {
     private var hostingView: NSHostingView<AnyView>?
     private var containerView: TrackingContainerView?
     private var presentationID = UUID()
+    let live = PreviewLiveState()
+    /// Where the pointer is. Tests stand in for it, so they never move the real one.
+    var pointerLocation: () -> NSPoint = { NSEvent.mouseLocation }
+    /// On screen and not on its way out.
+    private(set) var isShowing = false
+    /// What is on the cards, and what they do.
+    private(set) var windows: [WindowInfo]?
+    private(set) var actions: PreviewActions?
     
     public var onMouseEntered: (() -> Void)?
     public var onMouseMoved: (() -> Void)?
@@ -75,12 +83,13 @@ public class PreviewPanel: NSPanel {
         return false
     }
     
-    public func show(
+    /// `keepsPlace` is for a preview whose contents changed under the pointer: its cards
+    /// stay where they were instead of re-centring over the Dock icon.
+    func show(
         dockItem: HoveredDockItem,
         windows: [WindowInfo],
-        onSelect: @escaping (WindowInfo) -> Void,
-        onClose: @escaping (WindowInfo) -> Void,
-        onSelectTab: @escaping (TabInfo, WindowInfo) -> Bool = { _, _ in false }
+        actions: PreviewActions = PreviewActions(),
+        keepsPlace: Bool = false
     ) {
         guard !windows.isEmpty else {
             hide()
@@ -89,6 +98,10 @@ public class PreviewPanel: NSPanel {
 
         // An older fade-out must not order out a newly shown preview.
         presentationID = UUID()
+        isShowing = true
+        ignoresMouseEvents = false
+        self.windows = windows
+        self.actions = actions
         
         let screen = DockObserver.screen(for: dockItem.frame.origin)
         let layout = PreviewLayout(windows: windows, availableSize: CGSize(
@@ -101,20 +114,8 @@ public class PreviewPanel: NSPanel {
             appIcon: dockItem.icon,
             windows: windows,
             tabListHeight: layout.tabListHeight,
-            onSelectWindow: { [weak self] win in
-                onSelect(win)
-                self?.hide()
-            },
-            onCloseWindow: { win in
-                onClose(win)
-            },
-            onSelectTab: { [weak self] tab, win in
-                if onSelectTab(tab, win) {
-                    self?.hide()
-                } else {
-                    NSSound.beep()
-                }
-            }
+            live: live,
+            actions: actions
         )
         
         // Calculate appropriate size
@@ -147,36 +148,14 @@ public class PreviewPanel: NSPanel {
             self.hostingView = hosting
         }
 
-        // Position panel adjacent to the Dock item based on orientation
-        var origin = CGPoint.zero
-        let dockRect = dockItem.frame
-        
-        switch dockItem.orientation {
-        case .bottom:
-            origin.x = dockRect.midX - (panelSize.width / 2.0)
-            origin.y = dockRect.maxY + 14
-            
-            // Clamp within screen horizontal boundaries
-            origin.x = max(screen.visibleFrame.minX + 16, min(origin.x, screen.visibleFrame.maxX - panelSize.width - 16))
-            origin.y = min(origin.y, screen.visibleFrame.maxY - panelSize.height - 10)
-            
-        case .left:
-            origin.x = dockRect.maxX + 14
-            origin.y = dockRect.midY - (panelSize.height / 2.0)
-            
-            // Clamp within screen vertical boundaries
-            origin.y = max(screen.visibleFrame.minY + 16, min(origin.y, screen.visibleFrame.maxY - panelSize.height - 16))
-            origin.x = min(origin.x, screen.visibleFrame.maxX - panelSize.width - 10)
-            
-        case .right:
-            origin.x = dockRect.minX - panelSize.width - 14
-            origin.y = dockRect.midY - (panelSize.height / 2.0)
-            
-            // Clamp within screen vertical boundaries
-            origin.y = max(screen.visibleFrame.minY + 16, min(origin.y, screen.visibleFrame.maxY - panelSize.height - 16))
-            origin.x = max(origin.x, screen.visibleFrame.minX + 10)
-        }
-        
+        let origin = wasShowing && keepsPlace
+            ? PreviewPlacement.origin(
+                keeping: self.frame, pointer: pointerLocation(), size: panelSize,
+                dockFrame: dockItem.frame, orientation: dockItem.orientation, visibleFrame: screen.visibleFrame
+            )
+            : PreviewPlacement.origin(
+                size: panelSize, dockFrame: dockItem.frame, orientation: dockItem.orientation, visibleFrame: screen.visibleFrame
+            )
         let frame = NSRect(origin: origin, size: panelSize)
         if wasShowing && self.frame != frame {
             let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.2
@@ -201,7 +180,12 @@ public class PreviewPanel: NSPanel {
     public func hide() {
         let dismissalID = UUID()
         presentationID = dismissalID
+        isShowing = false
+        windows = nil
+        actions = nil
         guard isVisible else { return }
+        // A preview on its way out must not catch the click meant for the window behind it.
+        ignoresMouseEvents = true
         // Fading from zero changes nothing, and macOS 27 may never call the completion for it;
         // an invisible panel left on screen would still swallow clicks over the Dock.
         guard alphaValue > 0 else {

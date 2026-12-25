@@ -187,6 +187,72 @@ final class SwitcherSessionTests: XCTestCase {
         XCTAssertNil(session.commit())
     }
 
+    private func shownSession(count: Int) -> SwitcherSession {
+        var session = SwitcherSession(forward: true)
+        _ = session.load(count: count, currentIndex: 0)
+        XCTAssertTrue(session.showDelayElapsed())
+        return session
+    }
+
+    func testClosingTheHighlightedWindowMovesToTheOneThatTookItsPlace() {
+        var session = shownSession(count: 4)
+        XCTAssertEqual(session.highlight, 1)
+        XCTAssertTrue(session.remove(1))
+        XCTAssertEqual(session.highlight, 1)
+        XCTAssertEqual(session.count, 3)
+        session.select(2)
+        XCTAssertTrue(session.remove(2))
+        XCTAssertEqual(session.highlight, 1, "The last card has nothing after it")
+    }
+
+    func testClosingAnotherWindowKeepsTheHighlightOnItsWindow() {
+        var session = shownSession(count: 4)
+        session.select(2)
+        XCTAssertTrue(session.remove(0))
+        XCTAssertEqual(session.highlight, 1)
+        XCTAssertTrue(session.remove(2))
+        XCTAssertEqual(session.highlight, 1)
+    }
+
+    func testClosingTheOnlyWindowEndsTheSession() {
+        var session = shownSession(count: 1)
+        XCTAssertFalse(session.remove(0))
+        XCTAssertEqual(session.phase, .finished)
+        XCTAssertNil(session.commit())
+    }
+
+    func testReleasingRightAfterMinimizingDoesNotBringTheWindowBack() {
+        var session = shownSession(count: 3)
+        session.dealtWith(1)
+        XCTAssertNil(session.commit())
+    }
+
+    func testChoosingAfterMinimizingSwitchesAsUsual() {
+        for choose in [{ $0.move(by: 1) }, { $0.select(1) }, { $0.leftAsItWas(1) }] as [(inout SwitcherSession) -> Void] {
+            var session = shownSession(count: 3)
+            session.dealtWith(1)
+            choose(&session)
+            let highlight = session.highlight
+            XCTAssertNotNil(highlight)
+            XCTAssertEqual(session.commit(), highlight)
+        }
+    }
+
+    func testReleasingWhileAnotherCardIsMinimizingStillSwitches() {
+        var session = shownSession(count: 3)
+        session.dealtWith(2)
+        XCTAssertEqual(session.commit(), 1)
+    }
+
+    func testReleasingBeforeAWindowHasClosedStaysPutAndAfterwardsSwitchesToTheNext() {
+        var session = shownSession(count: 3)
+        session.dealtWith(1)
+        var early = session
+        XCTAssertNil(early.commit())
+        XCTAssertTrue(session.remove(1))
+        XCTAssertEqual(session.commit(), 1)
+    }
+
     func testSelectingACardOverridesTheHighlight() {
         var session = SwitcherSession(forward: true)
         _ = session.load(count: 4, currentIndex: 0)
@@ -234,6 +300,18 @@ final class SwitcherKeyRouterTests: XCTestCase {
         XCTAssertEqual(router.handle(kind: .keyDown, keyCode: Key.up, flags: option), .init(consume: true, action: .row(-1)))
         // Other keys reach the app untouched.
         XCTAssertEqual(router.handle(kind: .keyDown, keyCode: 0, flags: option), .pass)
+    }
+
+    func testCloseAndMinimizeActOncePerPress() {
+        for (key, action) in [(Key.close, SwitcherKeyRouter.Action.close), (Key.minimize, .minimize)] {
+            var router = SwitcherKeyRouter()
+            XCTAssertEqual(router.handle(kind: .keyDown, keyCode: key, flags: option), .pass, "Only while switching")
+            _ = router.handle(kind: .keyDown, keyCode: Key.tab, flags: option)
+            XCTAssertEqual(router.handle(kind: .keyDown, keyCode: key, flags: option), .init(consume: true, action: action))
+            XCTAssertEqual(router.handle(kind: .keyDown, keyCode: key, flags: option), .init(consume: true, action: nil), "Held down")
+            XCTAssertEqual(router.handle(kind: .keyUp, keyCode: key, flags: option), .init(consume: true, action: nil))
+            XCTAssertEqual(router.handle(kind: .keyDown, keyCode: key, flags: option), .init(consume: true, action: action))
+        }
     }
 
     func testReleasingOptionCommitsWithoutSwallowingTheModifier() {

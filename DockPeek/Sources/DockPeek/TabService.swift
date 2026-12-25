@@ -8,6 +8,9 @@ public struct TabInfo: Identifiable, @unchecked Sendable {
     public let isSelected: Bool
     public let axElement: AXUIElement?
 
+    /// The same tab keeps the same row when a preview's windows are read again.
+    var rowID: AnyHashable { axElement.map { AnyHashable($0) } ?? AnyHashable(id) }
+
     public init(id: UUID = UUID(), title: String, fullTitle: String? = nil, isSelected: Bool, axElement: AXUIElement?) {
         self.id = id
         self.title = title
@@ -133,7 +136,38 @@ private struct AXTabTreeReader: TabTreeReading {
     }
 }
 
+/// Picks a tab's own close button out of the buttons inside it.
+enum TabCloseButton {
+    struct Candidate: Equatable {
+        let subrole: String
+        let label: String
+    }
+
+    /// Native tabs mark it with a subrole; Chromium only labels it. A narrow tab can hide
+    /// it and leave just Mute, so a button that says neither is never taken for it:
+    /// pressing the wrong one is worse than offering none.
+    static func index(in buttons: [Candidate]) -> Int? {
+        buttons.firstIndex { $0.subrole == kAXCloseButtonSubrole }
+            ?? buttons.firstIndex { $0.label.lowercased().hasPrefix("close") }
+    }
+}
+
 enum TabService {
+    static func closeButton(of tab: TabInfo) -> AXUIElement? {
+        guard let element = tab.axElement else { return nil }
+        let reader = AXTabTreeReader()
+        let buttons = reader.elements(kAXChildrenAttribute, of: element).filter {
+            reader.string(kAXRoleAttribute, of: $0) == kAXButtonRole
+        }
+        let candidates = buttons.map {
+            TabCloseButton.Candidate(
+                subrole: reader.string(kAXSubroleAttribute, of: $0) ?? "",
+                label: reader.string(kAXTitleAttribute, of: $0) ?? reader.string(kAXDescriptionAttribute, of: $0) ?? ""
+            )
+        }
+        return TabCloseButton.index(in: candidates).map { buttons[$0] }
+    }
+
     static func tabs(in window: AXUIElement, bundleIdentifier: String? = nil) -> [TabInfo] {
         TabDiscovery().tabs(in: window, using: AXTabTreeReader()).map {
             TabInfo(title: TabTitleFormatter.displayTitle($0.title, bundleIdentifier: bundleIdentifier), fullTitle: $0.title, isSelected: $0.isSelected, axElement: $0.element)
