@@ -18,6 +18,8 @@ final class SwitcherController {
     private var modifierWatch: Timer?
     private var capturesThumbnails = false
     private var throttle = ControlThrottle()
+    /// A session that ended with no window chosen, because its last one was being closed.
+    private var stayedPut: UUID?
     /// A session whose ⌥ was released before its window list arrived. It still switches
     /// when the list arrives, even if a new ⌥Tab has started in the meantime.
     private var deferred: (id: UUID, session: SwitcherSession)?
@@ -107,14 +109,23 @@ final class SwitcherController {
         }
         let id = sessionID
         model.busy.insert(entry.id)
+        if let index = model.entries.firstIndex(where: { $0.id == entry.id }) {
+            if case .restore = control { session?.leftAsItWas(index) } else { session?.dealtWith(index) }
+        }
         Task { @MainActor [weak self, windowService] in
             let outcome = await windowService.perform(control, on: entry.windowInfo)
             if outcome == .failed { NSSound.beep() }
-            // ⌥ may have been released meanwhile; that choice stands.
-            guard let self, self.sessionID == id else { return }
+            guard let self else { return }
+            guard self.sessionID == id else {
+                // ⌥ was released meanwhile. If that chose another window, the choice stands;
+                // if it chose none, the app's question is what the user is waiting for.
+                if outcome == .needsAttention, self.stayedPut == id { self.raise(entry) }
+                return
+            }
             self.model.busy.remove(entry.id)
             switch outcome {
-            case .failed: break
+            case .failed:
+                if let index = self.model.entries.firstIndex(where: { $0.id == entry.id }) { self.session?.leftAsItWas(index) }
             case .needsAttention:
                 self.finish()
                 self.raise(entry)
@@ -141,6 +152,7 @@ final class SwitcherController {
     private func begin(forward: Bool) {
         // The router has just started this session; keep it active.
         finish(resettingRouter: false)
+        stayedPut = nil
         onBegin?()
         let id = UUID()
         sessionID = id
@@ -180,6 +192,7 @@ final class SwitcherController {
         guard sessionID == id, var session else { return }
         model.entries = entries
         model.thumbnails = cached
+        model.busy = []
         let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let outcome = session.load(count: entries.count, currentIndex: SwitcherOrdering.currentIndex(of: entries.map(\.candidate), frontmostPID: frontmost))
         self.session = session
@@ -230,6 +243,7 @@ final class SwitcherController {
             return
         }
         if let index, model.entries.indices.contains(index) { raise(model.entries[index]) }
+        if index == nil { stayedPut = sessionID }
         finish()
     }
 

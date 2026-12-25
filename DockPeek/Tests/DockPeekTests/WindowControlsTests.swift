@@ -76,8 +76,8 @@ final class TabCloseButtonTests: XCTestCase {
         XCTAssertEqual(TabCloseButton.index(in: [button("Close other tabs"), button("", subrole: kAXCloseButtonSubrole)]), 1)
     }
 
-    func testAnotherLanguageStillWorksWhenThereIsOnlyOneButton() {
-        XCTAssertEqual(TabCloseButton.index(in: [button("Fermer")]), 0)
+    func testANarrowTabThatShowsOnlyMuteHasNoCloseButton() {
+        XCTAssertNil(TabCloseButton.index(in: [button("Mute tab")]))
     }
 
     func testNeverGuessesBetweenUnknownButtons() {
@@ -132,6 +132,25 @@ final class WindowControlsIntegrationTests: XCTestCase {
         let outcome = await WindowService.shared.perform(.close, on: try await window("Unsaved"))
         XCTAssertEqual(outcome, .needsAttention)
         XCTAssertTrue(try titles().contains("Unsaved"))
+    }
+
+    func testAWindowWithItsOwnTabsClosesOnce() async throws {
+        let target = try await window("Settings")
+        XCTAssertEqual(target.tabs.map(\.title), ["General", "Advanced", "About"])
+        let outcome = await WindowService.shared.perform(.close, on: target)
+        XCTAssertEqual(outcome, .done, "There is nothing to ask the user about")
+        XCTAssertFalse(try titles().contains("Settings"))
+    }
+
+    func testClosingTheTabInFrontLeavesTheOthers() async throws {
+        let target = try await window("Four", tabs: 2)
+        let tab = try XCTUnwrap(target.tabs.first { $0.title == "Four" })
+        XCTAssertTrue(tab.isSelected)
+        let outcome = await WindowService.shared.perform(.closeTab(tab), on: target)
+        XCTAssertEqual(outcome, .done)
+        let left = try titles()
+        XCTAssertFalse(left.contains("Four"))
+        XCTAssertTrue(left.contains("Five"))
     }
 
     func testClosingANativeTabAndThenItsWindow() async throws {

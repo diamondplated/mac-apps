@@ -91,29 +91,36 @@ extension WindowService {
     private static func perform(_ control: WindowControl, element: AXUIElement, pid: pid_t) async -> WindowControlOutcome {
         switch control {
         case .close:
-            let tabs = TabService.tabs(in: element).compactMap(\.axElement).filter(isNativeTab)
-            guard tabs.count > 1 else {
-                guard pressCloseButton(of: element) else { return .failed }
-                return await settled { !isOpen(element, pid: pid) }
-            }
-            // To AppKit each tab is a window, and closing it closes only that tab. The next one
-            // then comes forward in the same place as a window of its own.
-            var front = element
-            for remaining in (0..<tabs.count).reversed() {
-                let known = openWindows(of: pid) ?? []
-                let place = topEdge(of: front)
-                guard pressCloseButton(of: front) else { return .failed }
-                let outcome = await settled { !isOpen(front, pid: pid) }
-                guard outcome == .done, remaining > 0 else { return outcome }
+            let tabs = TabService.tabs(in: element).filter { $0.axElement.map(hangsOffItsWindow) ?? false }
+            let others = openWindows(of: pid) ?? []
+            let place = topEdge(of: element)
+            guard pressCloseButton(of: element) else { return .failed }
+            var outcome = await settled { !isOpen(element, pid: pid) }
+            // To AppKit each tab is a window, and closing it closes only that tab. The next
+            // one then comes forward as a window of its own; anything else that opens is not ours.
+            var closed = tabs.isEmpty ? 0 : 1
+            while outcome == .done, closed < tabs.count {
                 var next: AXUIElement?
-                _ = await settled {
-                    next = openWindows(of: pid)?.first { !known.contains($0) && topEdge(of: $0) == place }
+                _ = await settled(limit: 0.6) {
+                    next = tabs.lazy.compactMap { tab in tab.axElement.flatMap { frontWindow(holding: $0, pid: pid) } }.first
+                    if next == nil, closed == tabs.count - 1 {
+                        // The last one has no strip any more: know it by its place and title.
+                        next = openWindows(of: pid)?.first { window in
+                            !others.contains(window) && topEdge(of: window) == place
+                                && tabs.contains { $0.fullTitle == attribute(kAXTitleAttribute, of: window) as? String }
+                        }
+                    }
                     return next != nil
                 }
-                guard let next else { return .needsAttention }
-                front = next
+                guard let front = next else {
+                    // Tabs the app draws itself went with the window.
+                    return tabs.allSatisfy { $0.axElement.map(isGone) ?? true } ? .done : .needsAttention
+                }
+                guard pressCloseButton(of: front) else { return .failed }
+                outcome = await settled { !isOpen(front, pid: pid) }
+                closed += 1
             }
-            return .done
+            return outcome
         case .minimize, .restore:
             var target = false
             if case .minimize = control { target = true }
@@ -126,28 +133,24 @@ extension WindowService {
             return .done
         case .closeTab(let tab):
             guard let tabElement = tab.axElement, let button = TabService.closeButton(of: tab) else { return .failed }
-            guard isNativeTab(tabElement) else {
-                guard press(button) else { return .failed }
-                return await settled { isGone(tabElement) }
-            }
-            // macOS 27 accepts a press on a native tab's own close button and then ignores
-            // it. Bring the tab to the front of its window and close it from there.
-            let previous = TabService.tabs(in: element).first(where: \.isSelected)
-            guard TabService.select(tab),
-                  await settled({ isFront(tabElement) }) == .done,
-                  let front = frontWindow(holding: tabElement, pid: pid),
-                  pressCloseButton(of: front) else { return .failed }
+            guard press(button) else { return .failed }
+            guard hangsOffItsWindow(tabElement) else { return await settled { isGone(tabElement) } }
+            // macOS 27 accepts that press on a native tab and then ignores it. Such a tab is
+            // a window of its own once it is in front, and that window's button works.
+            if await settled(limit: 0.25, { isGone(tabElement) }) == .done { return .done }
+            guard let native = await bringForward(tab, pid: pid) else { return await settled { isGone(tabElement) } }
+            guard pressCloseButton(of: native.window) else { return .failed }
             let outcome = await settled { isGone(tabElement) }
-            if outcome == .done, let previous, previous.axElement != tabElement { TabService.select(previous) }
+            if outcome == .done, let previous = native.previous { TabService.select(previous) }
             return outcome
         }
     }
 
     // MARK: - Native tabs
 
-    /// AppKit's own window tabs, whose strip hangs directly off the window. Browsers draw
-    /// their own, much deeper; for those the window's close button closes everything.
-    private static func isNativeTab(_ tab: AXUIElement) -> Bool {
+    /// AppKit hangs its window tabs directly off the window; browsers draw theirs much
+    /// deeper. Some apps draw their own just as shallow, so this alone proves nothing.
+    private static func hangsOffItsWindow(_ tab: AXUIElement) -> Bool {
         guard let group = attribute(kAXParentAttribute, of: tab), CFGetTypeID(group) == AXUIElementGetTypeID(),
               let owner = attribute(kAXParentAttribute, of: group as! AXUIElement), CFGetTypeID(owner) == AXUIElementGetTypeID()
         else { return false }
@@ -155,11 +158,38 @@ extension WindowService {
             && attribute(kAXRoleAttribute, of: owner as! AXUIElement) as? String == kAXWindowRole
     }
 
+    /// Selects a tab and returns the window it brought with it, plus the tab to go back to.
+    /// Nil unless changing tabs changed the window: only AppKit's own tabs do that, and for
+    /// any others the window's close button would take every tab with it.
+    private static func bringForward(_ tab: TabInfo, pid: pid_t) async -> (window: AXUIElement, previous: TabInfo?)? {
+        guard let element = tab.axElement, let start = frontWindow(holding: element, pid: pid) else { return nil }
+        let strip = TabService.tabs(in: start)
+        let previous = strip.first { $0.isSelected && $0.axElement != element }
+        // The front tab proves nothing by itself, so step to a neighbour and back.
+        if previous == nil {
+            guard let other = strip.first(where: { $0.axElement != element }),
+                  await window(afterSelecting: other, insteadOf: start, pid: pid) != nil else { return nil }
+            guard TabService.select(tab), await settled({ isFront(element) }) == .done,
+                  let window = frontWindow(holding: element, pid: pid) else { return nil }
+            return (window, nil)
+        }
+        return await window(afterSelecting: tab, insteadOf: start, pid: pid).map { ($0, previous) }
+    }
+
+    private static func window(afterSelecting tab: TabInfo, insteadOf start: AXUIElement, pid: pid_t) async -> AXUIElement? {
+        guard let element = tab.axElement, TabService.select(tab), await settled({ isFront(element) }) == .done else { return nil }
+        var found: AXUIElement?
+        _ = await settled(limit: 0.5) {
+            found = frontWindow(holding: element, pid: pid)
+            return found != nil && found != start
+        }
+        return found == start ? nil : found
+    }
+
     private static func isFront(_ tab: AXUIElement) -> Bool {
         (attribute(kAXValueAttribute, of: tab) as? NSNumber)?.boolValue ?? false
     }
 
-    /// The window now showing for this tab's group: each native tab brings its own.
     private static func frontWindow(holding tab: AXUIElement, pid: pid_t) -> AXUIElement? {
         openWindows(of: pid)?.first { TabService.tabs(in: $0).contains { $0.axElement == tab } }
     }

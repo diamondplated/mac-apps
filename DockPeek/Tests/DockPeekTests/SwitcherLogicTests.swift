@@ -221,6 +221,38 @@ final class SwitcherSessionTests: XCTestCase {
         XCTAssertNil(session.commit())
     }
 
+    func testReleasingRightAfterMinimizingDoesNotBringTheWindowBack() {
+        var session = shownSession(count: 3)
+        session.dealtWith(1)
+        XCTAssertNil(session.commit())
+    }
+
+    func testChoosingAfterMinimizingSwitchesAsUsual() {
+        for choose in [{ $0.move(by: 1) }, { $0.select(1) }, { $0.leftAsItWas(1) }] as [(inout SwitcherSession) -> Void] {
+            var session = shownSession(count: 3)
+            session.dealtWith(1)
+            choose(&session)
+            let highlight = session.highlight
+            XCTAssertNotNil(highlight)
+            XCTAssertEqual(session.commit(), highlight)
+        }
+    }
+
+    func testReleasingWhileAnotherCardIsMinimizingStillSwitches() {
+        var session = shownSession(count: 3)
+        session.dealtWith(2)
+        XCTAssertEqual(session.commit(), 1)
+    }
+
+    func testReleasingBeforeAWindowHasClosedStaysPutAndAfterwardsSwitchesToTheNext() {
+        var session = shownSession(count: 3)
+        session.dealtWith(1)
+        var early = session
+        XCTAssertNil(early.commit())
+        XCTAssertTrue(session.remove(1))
+        XCTAssertEqual(session.commit(), 1)
+    }
+
     func testSelectingACardOverridesTheHighlight() {
         var session = SwitcherSession(forward: true)
         _ = session.load(count: 4, currentIndex: 0)

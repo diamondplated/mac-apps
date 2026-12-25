@@ -143,13 +143,12 @@ enum TabCloseButton {
         let label: String
     }
 
-    /// Native tabs mark it with a subrole. Chromium only labels it, beside others such as
-    /// Mute, so with several unmarked buttons and no telling label there is no answer:
+    /// Native tabs mark it with a subrole; Chromium only labels it. A narrow tab can hide
+    /// it and leave just Mute, so a button that says neither is never taken for it:
     /// pressing the wrong one is worse than offering none.
     static func index(in buttons: [Candidate]) -> Int? {
-        if let marked = buttons.firstIndex(where: { $0.subrole == kAXCloseButtonSubrole }) { return marked }
-        if let labelled = buttons.firstIndex(where: { $0.label.lowercased().hasPrefix("close") }) { return labelled }
-        return buttons.count == 1 ? 0 : nil
+        buttons.firstIndex { $0.subrole == kAXCloseButtonSubrole }
+            ?? buttons.firstIndex { $0.label.lowercased().hasPrefix("close") }
     }
 }
 

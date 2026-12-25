@@ -143,4 +143,27 @@ final class HoverFlowTests: XCTestCase {
         try await until("the preview makes room for the question") { !self.panel.isShowing }
         XCTAssertTrue(fixture.titles().contains("Unsaved"))
     }
+
+    func testLeavingRightAfterAPressStillClosesThePreview() async throws {
+        try await openPreview()
+        let frame = panel.frame
+        let plain = try XCTUnwrap(panel.windows?.first { $0.title == "Plain" })
+        move(to: NSPoint(x: frame.minX + 39, y: frame.maxY - 73))
+        try XCTUnwrap(panel.actions).control(.close, plain)
+        // Off its side before the cards have been read again, and stop there.
+        move(to: NSPoint(x: frame.maxX + 60, y: frame.midY))
+        try await until("the preview closes", limit: 1.5) { !self.panel.isShowing }
+    }
+
+    func testAnAppsQuestionDoesNotCloseALaterPreview() async throws {
+        try await openPreview()
+        let unsaved = try XCTUnwrap(panel.windows?.first { $0.title == "Unsaved" })
+        try XCTUnwrap(panel.actions).control(.close, unsaved)
+        move(to: away)
+        try await until("the first preview closes", limit: 0.6) { !self.panel.isShowing }
+        try await openPreview()
+        try await until("the app has answered") { self.panel.live.busy.isEmpty }
+        try await pause(0.3)
+        XCTAssertTrue(panel.isShowing, "This preview was opened after the press")
+    }
 }

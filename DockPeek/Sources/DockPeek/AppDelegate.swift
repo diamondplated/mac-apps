@@ -11,6 +11,8 @@ public class AppDelegate: NSObject, NSApplicationDelegate, DockObserverDelegate,
     private let permissions = PermissionsManager.shared
     private var permissionsPollTimer: Timer?
     private var previewRequestID = UUID()
+    /// Changes each time a preview is dismissed or the pointer reaches another icon.
+    private var visitID = UUID()
     private var liveTask: Task<Void, Never>?
     private var controlThrottle = ControlThrottle()
     /// Windows whose app is still acting on a control.
@@ -134,6 +136,7 @@ public class AppDelegate: NSObject, NSApplicationDelegate, DockObserverDelegate,
     // MARK: - DockObserverDelegate
     
     public func dockObserver(_ observer: DockObserver, didHoverItem item: HoveredDockItem) {
+        visitID = UUID()
         refreshPreview(for: item)
     }
 
@@ -170,7 +173,8 @@ public class AppDelegate: NSObject, NSApplicationDelegate, DockObserverDelegate,
         previewPanel.live.busy = workingWindows
         if keepsPlace {
             controlThrottle.contentChanged(at: ProcessInfo.processInfo.systemUptime)
-            dockObserver.holdPreview()
+            // Only for a pointer still resting on it. One already on its way out keeps going.
+            if previewPanel.frame.contains(dockObserver.pointerLocation()) { dockObserver.holdPreview() }
         }
         previewPanel.show(dockItem: item, windows: windows, actions: previewActions(for: item), keepsPlace: keepsPlace)
 
@@ -217,6 +221,7 @@ public class AppDelegate: NSObject, NSApplicationDelegate, DockObserverDelegate,
             workingWindows.insert(window.id)
             previewPanel.live.busy = workingWindows
         }
+        let visit = visitID
         Task { @MainActor [weak self, windowService] in
             let outcome = await windowService.perform(control, on: window)
             guard let self else { return }
@@ -224,7 +229,7 @@ public class AppDelegate: NSObject, NSApplicationDelegate, DockObserverDelegate,
             if outcome == .failed { NSSound.beep() }
             // The user may have moved on while the app was busy; do not pull them back.
             guard self.previewPanel.isShowing, self.dockObserver.currentHoveredPID == item.pid else { return }
-            if outcome == .needsAttention {
+            if outcome == .needsAttention, self.visitID == visit {
                 self.dismissPreview()
                 if case .closeTab(let tab) = control {
                     self.windowService.selectTab(tab, in: window)
@@ -244,6 +249,7 @@ public class AppDelegate: NSObject, NSApplicationDelegate, DockObserverDelegate,
 
     private func hidePreview() {
         previewRequestID = UUID()
+        visitID = UUID()
         liveTask?.cancel()
         liveTask = nil
         previewPanel.hide()

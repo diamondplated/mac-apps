@@ -135,6 +135,8 @@ struct SwitcherSession {
     private var pendingSteps = 0
     private var releasedBeforeLoad = false
     private var delayElapsedWhileLoading = false
+    /// The highlighted window was just closed or minimized, and nothing chosen since.
+    private(set) var highlightIsDealtWith = false
 
     /// Starts with the first Tab (or ⇧Tab) already applied.
     init(forward: Bool) {
@@ -171,6 +173,7 @@ struct SwitcherSession {
     }
 
     mutating func move(by delta: Int) {
+        highlightIsDealtWith = false
         switch phase {
         case .loading: pendingSteps += delta
         case .ready, .shown: highlight = SwitcherSelection.step(from: highlight, by: delta, count: count)
@@ -180,12 +183,25 @@ struct SwitcherSession {
 
     mutating func moveRow(by rows: Int, columns: Int) {
         guard phase == .ready || phase == .shown, let highlight else { return }
+        highlightIsDealtWith = false
         self.highlight = SwitcherSelection.row(from: highlight, by: rows, columns: columns, count: count)
     }
 
     mutating func select(_ index: Int) {
         guard phase == .ready || phase == .shown, index >= 0, index < count else { return }
+        highlightIsDealtWith = false
         highlight = index
+    }
+
+    /// The window at `index` is being closed or minimized. If it is the highlighted one,
+    /// releasing ⌥ must not bring it straight back; choosing it again still does.
+    mutating func dealtWith(_ index: Int) {
+        if highlight == index { highlightIsDealtWith = true }
+    }
+
+    /// The window at `index` was restored, or its app refused: it can be switched to again.
+    mutating func leftAsItWas(_ index: Int) {
+        if highlight == index { highlightIsDealtWith = false }
     }
 
     /// The card at `index` is gone. The highlight stays on the window it was on, or moves
@@ -199,6 +215,7 @@ struct SwitcherSession {
             return false
         }
         if let current = highlight {
+            if current == index { highlightIsDealtWith = false }
             highlight = current > index ? current - 1 : min(current, count - 1)
         }
         return true
@@ -212,7 +229,7 @@ struct SwitcherSession {
         return true
     }
 
-    /// ⌥ released. Returns the window to raise, or nil to wait for the list.
+    /// ⌥ released. Returns the window to raise, or nil to wait for the list or to stay put.
     mutating func commit() -> Int? {
         switch phase {
         case .loading:
@@ -220,7 +237,7 @@ struct SwitcherSession {
             return nil
         case .ready, .shown:
             phase = .finished
-            return highlight
+            return highlightIsDealtWith ? nil : highlight
         case .finished:
             return nil
         }

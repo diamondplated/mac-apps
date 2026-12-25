@@ -4,7 +4,8 @@ import XCTest
 @testable import DockPeek
 
 /// A small app with real windows for the opt-in tests to work: "Plain", "Unsaved" (which
-/// refuses to close, as if it had changes) and native tabs "One", "Two" and "Three".
+/// refuses to close, as if it had changes), native tabs "One", "Two" and "Three" and,
+/// unless it is in the Dock, native tabs "Four" and "Five" and "Settings" with its own tabs.
 final class FixtureApp {
     static let name = "DockPeekFixture"
 
@@ -16,9 +17,9 @@ final class FixtureApp {
     let app = NSApplication.shared
     app.setActivationPolicy(CommandLine.arguments.contains("--in-dock") ? .regular : .accessory)
     let reluctant = Reluctant()
-    func open(_ title: String, x: CGFloat, tabbing: NSWindow.TabbingMode = .disallowed) -> NSWindow {
+    func open(_ title: String, x: CGFloat, y: CGFloat = 560, tabbing: NSWindow.TabbingMode = .disallowed) -> NSWindow {
         let window = NSWindow(
-            contentRect: NSRect(x: x, y: 560, width: 420, height: 260),
+            contentRect: NSRect(x: x, y: y, width: 420, height: 260),
             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false
         )
         window.title = title
@@ -34,6 +35,19 @@ final class FixtureApp {
     tabs[0].addTabbedWindow(tabs[1], ordered: .above)
     tabs[1].addTabbedWindow(tabs[2], ordered: .above)
     tabs[0].makeKeyAndOrderFront(nil)
+    if !CommandLine.arguments.contains("--in-dock") {
+        let pair = ["Four", "Five"].map { open($0, x: 60, y: 240, tabbing: .preferred) }
+        pair[0].addTabbedWindow(pair[1], ordered: .above)
+        pair[0].makeKeyAndOrderFront(nil)
+        let settings = open("Settings", x: 500, y: 240)
+        let panes = NSTabView(frame: settings.contentView!.bounds)
+        for label in ["General", "Advanced", "About"] {
+            let pane = NSTabViewItem(identifier: label)
+            pane.label = label
+            panes.addTabViewItem(pane)
+        }
+        settings.contentView = panes
+    }
     DispatchQueue.main.asyncAfter(deadline: .now() + 30) { exit(0) }
     app.run()
     """
