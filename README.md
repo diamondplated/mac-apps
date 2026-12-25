@@ -22,7 +22,7 @@ Everything here is MIT licensed.
 | App | What it does | Requires |
 | --- | --- | --- |
 | Mac Tools | Install apps and manage all tool settings | macOS 14+ |
-| [DockPeek](DockPeek/README.md) | Dock window previews, an ⌥Tab window switcher, Dock click actions, and window layouts that survive display changes | macOS 14+ |
+| [DockPeek](DockPeek/README.md) | Dock window previews you can close, minimize and full-screen windows from, an ⌥Tab window switcher, Dock click actions, and window layouts that survive display changes | macOS 14+ |
 | [ScreenWren](ScreenWren/README.md) | Precise screenshots, region recording, markup, redaction, text recognition, and a colour picker | macOS 26+ |
 | [ScrollSplit](ScrollSplit/README.md) | Mouse fixes (wheel direction, speed, smoothing, side buttons, pointer acceleration) and keyboard overrides | macOS 14+ |
 | [LinkRoutes](LinkRoutes/README.md) | Send links to chosen browsers and profiles by site or source app, and files to chosen apps by folder | macOS 14+ |

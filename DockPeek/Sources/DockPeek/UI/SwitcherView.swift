@@ -6,6 +6,8 @@ final class SwitcherModel: ObservableObject {
     @Published var entries: [SwitcherEntry] = []
     @Published var highlight: Int?
     @Published var thumbnails: [CGWindowID: NSImage] = [:]
+    /// Entries whose app is still acting on a control.
+    @Published var busy = Set<String>()
     @Published var columns = 1
 }
 
@@ -13,6 +15,10 @@ struct SwitcherView: View {
     @ObservedObject var model: SwitcherModel
     let layout: SwitcherLayout
     let onSelect: (Int) -> Void
+    var onControl: (WindowControl, SwitcherEntry) -> Void = { _, _ in }
+    /// Draws one card as if the pointer were on it, for rendering tests.
+    var pinnedHover: String?
+    @State private var hoveredID: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -31,6 +37,21 @@ struct SwitcherView: View {
                             )
                         }
                         .buttonStyle(.plain)
+                        .overlay(alignment: .topLeading) {
+                            if (pinnedHover ?? hoveredID) == entry.id, !entry.controls.isEmpty {
+                                WindowLights(
+                                    controls: entry.controls, isMinimized: entry.candidate.isMinimized,
+                                    onControl: { onControl($0, entry) }, startsHovered: pinnedHover == entry.id
+                                )
+                                .padding(SwitcherLayout.cardPadding + 6)
+                                .transition(.opacity)
+                            }
+                        }
+                        .opacity(model.busy.contains(entry.id) ? 0.45 : 1)
+                        .animation(hoverEase(reduceMotion), value: hoveredID)
+                        .onHover { hovering in
+                            if hovering { hoveredID = entry.id } else if hoveredID == entry.id { hoveredID = nil }
+                        }
                         .id(index)
                     }
                 }
@@ -49,12 +70,7 @@ struct SwitcherView: View {
             }
         }
         .frame(width: layout.size.width, height: layout.size.height)
-        .background(
-            roundedShape(PreviewRadius.panel)
-                .fill(.regularMaterial)
-                .overlay(roundedShape(PreviewRadius.panel).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1))
-        )
-        .clipShape(roundedShape(PreviewRadius.panel))
+        .floatingPanelSurface()
     }
 }
 

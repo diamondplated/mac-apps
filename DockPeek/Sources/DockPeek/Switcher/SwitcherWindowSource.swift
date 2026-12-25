@@ -3,17 +3,19 @@ import ApplicationServices
 
 /// One card in the switcher.
 struct SwitcherEntry: Identifiable {
-    let candidate: SwitcherCandidate
+    var candidate: SwitcherCandidate
     let appName: String
     let appIcon: NSImage?
     let axElement: AXUIElement?
+    var controls: WindowControls = .none
     var id: String { "\(candidate.pid)-\(candidate.id)-\(candidate.axIndex ?? -1)" }
     var title: String { candidate.title.isEmpty ? appName : candidate.title }
 
     var windowInfo: WindowInfo {
         WindowInfo(
             id: candidate.id, pid: candidate.pid, title: candidate.title, bounds: .zero,
-            thumbnail: nil, appIcon: appIcon, axElement: axElement, isMinimized: candidate.isMinimized
+            thumbnail: nil, appIcon: appIcon, axElement: axElement, isMinimized: candidate.isMinimized,
+            controls: controls
         )
     }
 }
@@ -67,7 +69,7 @@ enum SwitcherWindowSource {
         }
 
         var axWindows: [pid_t: [SwitcherAXWindow]] = [:]
-        var axElements: [pid_t: [AXUIElement]] = [:]
+        var axDetails: [pid_t: [WindowService.AXWindow]] = [:]
         var axApps = Set<pid_t>()
         for (index, pid) in pids.enumerated() {
             guard let windows = results[index] else { continue }
@@ -75,14 +77,17 @@ enum SwitcherWindowSource {
             axWindows[pid] = windows.map {
                 SwitcherAXWindow(id: $0.id, pid: pid, title: $0.title, subrole: $0.subrole, bounds: $0.bounds, isMinimized: $0.isMinimized)
             }
-            axElements[pid] = windows.map(\.element)
+            axDetails[pid] = windows
         }
 
         return SwitcherOrdering.order(serverWindows: serverWindows, axWindows: axWindows, axApps: axApps, excluding: own)
             .compactMap { candidate in
                 guard let app = appsByPID[candidate.pid] else { return nil }
-                let element = candidate.axIndex.flatMap { index in axElements[candidate.pid].flatMap { $0.indices.contains(index) ? $0[index] : nil } }
-                return SwitcherEntry(candidate: candidate, appName: app.name, appIcon: app.icon, axElement: element)
+                let window = candidate.axIndex.flatMap { index in axDetails[candidate.pid].flatMap { $0.indices.contains(index) ? $0[index] : nil } }
+                return SwitcherEntry(
+                    candidate: candidate, appName: app.name, appIcon: app.icon,
+                    axElement: window?.element, controls: window?.controls ?? .none
+                )
             }
     }
 }

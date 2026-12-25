@@ -30,7 +30,7 @@ struct SwitcherCandidate: Equatable {
     let id: CGWindowID
     let pid: pid_t
     let title: String
-    let isMinimized: Bool
+    var isMinimized: Bool
     /// Index into the app's Accessibility windows, when the app reported this window.
     let axIndex: Int?
 }
@@ -188,6 +188,22 @@ struct SwitcherSession {
         highlight = index
     }
 
+    /// The card at `index` is gone. The highlight stays on the window it was on, or moves
+    /// to the one that took its place. False when no windows are left.
+    mutating func remove(_ index: Int) -> Bool {
+        guard phase == .shown, index >= 0, index < count else { return count > 0 }
+        count -= 1
+        guard count > 0 else {
+            highlight = nil
+            phase = .finished
+            return false
+        }
+        if let current = highlight {
+            highlight = current > index ? current - 1 : min(current, count - 1)
+        }
+        return true
+    }
+
     /// The show delay ran out. True when the panel should appear now.
     mutating func showDelayElapsed() -> Bool {
         if phase == .loading { delayElapsedWhileLoading = true }
@@ -226,12 +242,17 @@ struct SwitcherKeyRouter {
         static let right: Int64 = 124
         static let down: Int64 = 125
         static let up: Int64 = 126
+        // By position, like every other key here: the W and M keys of a US keyboard.
+        static let close: Int64 = 13
+        static let minimize: Int64 = 46
     }
 
     enum Action: Equatable {
         case begin(forward: Bool)
         case step(Int)
         case row(Int)
+        case close
+        case minimize
         case commit
         case cancel
     }
@@ -282,6 +303,9 @@ struct SwitcherKeyRouter {
             case Key.left: return swallow(keyCode, .step(-1))
             case Key.down: return swallow(keyCode, .row(1))
             case Key.up: return swallow(keyCode, .row(-1))
+            // Once per press: holding the key down must not run through every window.
+            case Key.close: return swallow(keyCode, swallowedKeyUps.contains(keyCode) ? nil : .close)
+            case Key.minimize: return swallow(keyCode, swallowedKeyUps.contains(keyCode) ? nil : .minimize)
             case Key.escape:
                 isActive = false
                 return swallow(keyCode, .cancel)
@@ -299,7 +323,7 @@ struct SwitcherKeyRouter {
         swallowedKeyUps.removeAll()
     }
 
-    private mutating func swallow(_ keyCode: Int64, _ action: Action) -> Decision {
+    private mutating func swallow(_ keyCode: Int64, _ action: Action?) -> Decision {
         swallowedKeyUps.insert(keyCode)
         return Decision(consume: true, action: action)
     }

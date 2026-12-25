@@ -10,12 +10,6 @@ struct WindowThumbnail: View {
     var iconSize: CGFloat = 48
     var showsNoPreviewLabel = true
 
-    init(window: WindowInfo) {
-        thumbnail = window.thumbnail
-        appIcon = window.appIcon
-        isMinimized = window.isMinimized
-    }
-
     init(thumbnail: NSImage?, appIcon: NSImage?, isMinimized: Bool, iconSize: CGFloat = 48, showsNoPreviewLabel: Bool = true) {
         self.thumbnail = thumbnail
         self.appIcon = appIcon

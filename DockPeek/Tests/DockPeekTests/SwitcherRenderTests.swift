@@ -28,7 +28,7 @@ final class SwitcherRenderTests: XCTestCase {
         model.entries = (0..<count).map { index in
             SwitcherEntry(
                 candidate: SwitcherCandidate(id: CGWindowID(index + 1), pid: 1, title: titles[index % titles.count], isMinimized: index == count - 1, axIndex: index),
-                appName: "App", appIcon: icon, axElement: nil
+                appName: "App", appIcon: icon, axElement: nil, controls: .all
             )
         }
         // Every third window has no capture yet and shows its app icon.
@@ -51,8 +51,9 @@ final class SwitcherRenderTests: XCTestCase {
             XCTAssertEqual(layout.scrolls, name == "scroll", name)
             XCTAssertEqual(layout.rows > 1, name != "row", name)
             for (mode, appearance) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
-                let view = SwitcherView(model: model(count: count, highlight: highlight), layout: layout, onSelect: { _ in })
-                let hosting = NSHostingView(rootView: view)
+                let model = model(count: count, highlight: highlight)
+                let view = SwitcherView(model: model, layout: layout, onSelect: { _ in }, pinnedHover: model.entries[highlight].id)
+                let hosting = NSHostingView(rootView: view.environment(\.usesPlainPanelSurface, true))
                 hosting.appearance = NSAppearance(named: appearance)
                 hosting.frame = NSRect(origin: .zero, size: layout.size)
                 // A window that is never ordered in, so scrolling has a real view tree to act on.

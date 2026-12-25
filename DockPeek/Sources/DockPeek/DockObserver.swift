@@ -28,6 +28,10 @@ public class DockObserver {
     private var globalMouseMonitor: Any?
     private var localMouseMonitor: Any?
     private var hoverCheckTimer: Timer?
+    private var interruptionMonitor: Any?
+    private var hoveredSince: TimeInterval = 0
+    /// The app whose icon was just clicked. Its preview stays away until the pointer leaves the icon.
+    private var mutedPID: pid_t?
     private var dismissalState = HoverDismissalState()
     public var dismissalDelay: TimeInterval = 0.6 {
         didSet { dismissalState = HoverDismissalState(gracePeriod: dismissalDelay) }
@@ -35,6 +39,9 @@ public class DockObserver {
     public private(set) var currentHoveredPID: pid_t?
     public private(set) var currentDockItemFrame: CGRect?
     
+    /// Where the pointer is. Tests stand in for it, so they never move the real one.
+    var pointerLocation: () -> NSPoint = { NSEvent.mouseLocation }
+
     private let systemWideElement = AXUIElementCreateSystemWide()
     
     public init() {}
@@ -49,12 +56,12 @@ public class DockObserver {
         // Listen to global mouse movement across the desktop and dock
         let movementEvents: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: movementEvents) { [weak self] _ in
-            self?.handleMouseMoved(screenPoint: NSEvent.mouseLocation)
+            self?.pointerMoved()
         }
         
         // Listen to local mouse movement in our own process windows
         localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: movementEvents) { [weak self] event in
-            self?.handleMouseMoved(screenPoint: NSEvent.mouseLocation)
+            self?.pointerMoved()
             return event
         }
     }
@@ -182,18 +189,21 @@ public class DockObserver {
         return DockItemInfo(title: title, rect: itemRect, element: itemElement)
     }
     
-    private func handleMouseMoved(screenPoint: NSPoint) {
-        let axPoint = carbonCoordinates(from: screenPoint)
+    func pointerMoved() {
+        let axPoint = carbonCoordinates(from: pointerLocation())
         
         // 1. Check if the mouse is directly over a Dock icon
         if let dockItem = findDockItem(at: axPoint),
            let targetApp = findRunningApplication(matching: dockItem.title, dockItemElement: dockItem.element) {
             
+            guard mutedPID != targetApp.processIdentifier else { return }
+            mutedPID = nil
             dismissalState.reset()
             currentDockItemFrame = dockItem.rect
             
             if currentHoveredPID != targetApp.processIdentifier {
                 currentHoveredPID = targetApp.processIdentifier
+                hoveredSince = ProcessInfo.processInfo.systemUptime
                 let screen = Self.screen(for: dockItem.rect.origin)
                 let item = HoveredDockItem(
                     pid: targetApp.processIdentifier,
@@ -211,6 +221,7 @@ public class DockObserver {
             return
         }
         
+        mutedPID = nil
         recheckPointerPosition()
     }
     
@@ -230,7 +241,7 @@ public class DockObserver {
 
         let panelFrame = previewPanel.flatMap { $0.isVisible ? $0.frame : nil }
         if dismissalState.shouldDismiss(
-            pointer: NSEvent.mouseLocation,
+            pointer: pointerLocation(),
             dockFrame: currentDockItemFrame,
             previewFrame: panelFrame,
             now: ProcessInfo.processInfo.systemUptime
@@ -240,8 +251,38 @@ public class DockObserver {
         }
     }
 
+    /// Whether the hovered app's preview may appear now, given how long the pointer has rested.
+    func hoverVerdict(previewIsShowing: Bool) -> HoverIntent.Verdict {
+        HoverIntent.verdict(
+            previewIsShowing: previewIsShowing,
+            pointerIsOnIcon: currentDockItemFrame?.contains(pointerLocation()) == true,
+            hoveredFor: ProcessInfo.processInfo.systemUptime - hoveredSince
+        )
+    }
+
+    /// Keeps the preview open while its contents change under a resting pointer.
+    func holdPreview() {
+        dismissalState.hold(at: pointerLocation())
+    }
+
+    /// The user has started doing something else: get out of the way at once. Over a Dock
+    /// icon, stay away until the pointer leaves it, or the preview would come straight
+    /// back on top of the window that click brought forward.
+    func dismissNow() {
+        guard let pid = currentHoveredPID else { return }
+        if currentDockItemFrame?.contains(pointerLocation()) == true { mutedPID = pid }
+        resetHoverState()
+        delegate?.dockObserverDidUnhover(self)
+    }
+
     private func startHoverChecks() {
         guard hoverCheckTimer == nil else { return }
+
+        // Presses and keystrokes meant for any other app. They have already gone where the
+        // user sent them; this only notices that they happened, and only during a hover.
+        interruptionMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]
+        ) { [weak self] _ in self?.dismissNow() }
 
         // Only sample while a Dock hover is active. This recovers from dropped movement
         // events even if the pointer stops, without polling Accessibility or thumbnails.
@@ -256,6 +297,8 @@ public class DockObserver {
     public func resetHoverState() {
         hoverCheckTimer?.invalidate()
         hoverCheckTimer = nil
+        if let monitor = interruptionMonitor { NSEvent.removeMonitor(monitor) }
+        interruptionMonitor = nil
         dismissalState.reset()
         currentHoveredPID = nil
         currentDockItemFrame = nil

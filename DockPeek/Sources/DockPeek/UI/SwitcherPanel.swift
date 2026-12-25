@@ -34,12 +34,17 @@ final class SwitcherPanel: NSPanel {
         ))
     }
 
-    func show(model: SwitcherModel, onSelect: @escaping (Int) -> Void) {
+    func show(
+        model: SwitcherModel,
+        onSelect: @escaping (Int) -> Void,
+        onControl: @escaping (WindowControl, SwitcherEntry) -> Void = { _, _ in }
+    ) {
         guard let screen = Self.targetScreen else { return }
         presentationID = UUID()
+        ignoresMouseEvents = false
         let layout = Self.layout(count: model.entries.count, on: screen)
         model.columns = layout.columns
-        let hosting = NSHostingView(rootView: SwitcherView(model: model, layout: layout, onSelect: onSelect))
+        let hosting = NSHostingView(rootView: SwitcherView(model: model, layout: layout, onSelect: onSelect, onControl: onControl))
         hosting.frame = NSRect(origin: .zero, size: layout.size)
         contentView = hosting
         let visible = screen.visibleFrame
@@ -61,6 +66,7 @@ final class SwitcherPanel: NSPanel {
         let dismissalID = UUID()
         presentationID = dismissalID
         guard isVisible else { return }
+        ignoresMouseEvents = true
         guard alphaValue > 0, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             alphaValue = 0
             orderOut(nil)

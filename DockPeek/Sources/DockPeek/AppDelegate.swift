@@ -5,12 +5,16 @@ import ApplicationServices
 public class AppDelegate: NSObject, NSApplicationDelegate, DockObserverDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private let statusMenu = NSMenu()
-    private let dockObserver = DockObserver()
-    private let previewPanel = PreviewPanel()
+    let dockObserver = DockObserver()
+    let previewPanel = PreviewPanel()
     private let windowService = WindowService.shared
     private let permissions = PermissionsManager.shared
     private var permissionsPollTimer: Timer?
     private var previewRequestID = UUID()
+    private var liveTask: Task<Void, Never>?
+    private var controlThrottle = ControlThrottle()
+    /// Windows whose app is still acting on a control.
+    private var workingWindows = Set<CGWindowID>()
     private let preferences = ToolPreferences.shared
     private let switcher = SwitcherController()
     private let dockClicks = DockClickController()
@@ -23,7 +27,6 @@ public class AppDelegate: NSObject, NSApplicationDelegate, DockObserverDelegate,
         setupPreviewPanel()
         layouts.onResult = { [weak self] text in self?.layoutResult = (text, Date()) }
         
-        dockObserver.delegate = self
         statusAnswerer = RunningAppPermissions.startAnswering()
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(settingsDidChange),
@@ -114,7 +117,8 @@ public class AppDelegate: NSObject, NSApplicationDelegate, DockObserverDelegate,
         item.target = self
     }
 
-    private func setupPreviewPanel() {
+    func setupPreviewPanel() {
+        dockObserver.delegate = self
         dockObserver.previewPanel = previewPanel
         let recheckPointer: () -> Void = { [weak self] in
             self?.dockObserver.recheckPointerPosition()
@@ -122,6 +126,9 @@ public class AppDelegate: NSObject, NSApplicationDelegate, DockObserverDelegate,
         previewPanel.onMouseEntered = recheckPointer
         previewPanel.onMouseMoved = recheckPointer
         previewPanel.onMouseExited = recheckPointer
+        // Their event taps can claim the press or the key before the hover monitor sees it.
+        switcher.onBegin = { [weak self] in self?.dockObserver.dismissNow() }
+        dockClicks.onPress = { [weak self] in self?.dockObserver.dismissNow() }
     }
     
     // MARK: - DockObserverDelegate
@@ -130,52 +137,120 @@ public class AppDelegate: NSObject, NSApplicationDelegate, DockObserverDelegate,
         refreshPreview(for: item)
     }
 
-    private func refreshPreview(for item: HoveredDockItem) {
+    private func refreshPreview(for item: HoveredDockItem, keepsPlace: Bool = false) {
         guard preferences.previewsEnabled else { return }
         let requestID = UUID()
         previewRequestID = requestID
         windowService.fetchWindows(for: item.pid, appIcon: item.icon, showsTabs: preferences.showsTabs) { [weak self] windows in
-            guard let self = self,
-                  self.preferences.previewsEnabled,
-                  self.previewRequestID == requestID,
-                  self.dockObserver.currentHoveredPID == item.pid else { return }
-            guard !windows.isEmpty else {
-                self.previewPanel.hide()
-                return
-            }
-            self.previewPanel.show(
-                dockItem: item,
-                windows: windows,
-                onSelect: { [weak self] window in
-                    self?.windowService.raiseWindow(window)
-                    self?.dockObserver.resetHoverState()
-                },
-                onClose: { [weak self] window in
-                    self?.windowService.closeWindow(window)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-                        guard let self = self,
-                              self.previewRequestID == requestID,
-                              self.dockObserver.currentHoveredPID == item.pid else { return }
-                        self.refreshPreview(for: item)
-                    }
-                },
-                onSelectTab: { [weak self] tab, window in
-                    guard let self = self else { return false }
-                    if self.windowService.selectTab(tab, in: window) {
-                        self.dockObserver.resetHoverState()
-                        return true
-                    }
-                    // A tab may have closed since this preview was fetched.
-                    self.refreshPreview(for: item)
-                    return false
-                }
-            )
+            self?.present(windows, for: item, requestID: requestID, keepsPlace: keepsPlace)
         }
     }
 
-    public func dockObserverDidUnhover(_ observer: DockObserver) {
+    private func present(_ windows: [WindowInfo], for item: HoveredDockItem, requestID: UUID, keepsPlace: Bool) {
+        guard preferences.previewsEnabled,
+              previewRequestID == requestID,
+              dockObserver.currentHoveredPID == item.pid else { return }
+        guard !windows.isEmpty else {
+            hidePreview()
+            return
+        }
+        switch dockObserver.hoverVerdict(previewIsShowing: previewPanel.isShowing) {
+        case .show: break
+        case .drop:
+            dockObserver.resetHoverState()
+            return
+        case .wait(let remaining):
+            DispatchQueue.main.asyncAfter(deadline: .now() + remaining) { [weak self] in
+                self?.present(windows, for: item, requestID: requestID, keepsPlace: keepsPlace)
+            }
+            return
+        }
+
+        previewPanel.live.images = [:]
+        previewPanel.live.busy = workingWindows
+        if keepsPlace {
+            controlThrottle.contentChanged(at: ProcessInfo.processInfo.systemUptime)
+            dockObserver.holdPreview()
+        }
+        previewPanel.show(dockItem: item, windows: windows, actions: previewActions(for: item), keepsPlace: keepsPlace)
+
+        liveTask?.cancel()
+        let ids = windows.filter { !$0.isMinimized && $0.id != 0 }.map(\.id)
+        liveTask = Task { [weak self, windowService] in
+            await windowService.streamThumbnails(for: ids) { id, image in
+                guard let self, self.previewRequestID == requestID else { return }
+                self.previewPanel.live.images[id] = image
+            }
+        }
+    }
+
+    private func previewActions(for item: HoveredDockItem) -> PreviewActions {
+        PreviewActions(
+            select: { [weak self] window in
+                self?.dismissPreview()
+                self?.windowService.raiseWindow(window)
+            },
+            control: { [weak self] control, window in self?.perform(control, on: window, of: item) },
+            selectTab: { [weak self] tab, window in
+                guard let self else { return }
+                if self.windowService.selectTab(tab, in: window) {
+                    self.dismissPreview()
+                } else {
+                    // The tab may have closed since this preview was read.
+                    NSSound.beep()
+                    self.refreshPreview(for: item, keepsPlace: true)
+                }
+            },
+            canCloseTab: { tab in
+                await Task.detached(priority: .userInitiated) { TabService.closeButton(of: tab) != nil }.value
+            }
+        )
+    }
+
+    /// Works a window's own controls from its card, and keeps the preview open for the next one.
+    private func perform(_ control: WindowControl, on window: WindowInfo, of item: HoveredDockItem) {
+        guard controlThrottle.admit(at: ProcessInfo.processInfo.systemUptime) else { return }
+        if case .fullScreen = control {
+            dismissPreview()
+            windowService.raiseWindow(window)
+        } else {
+            workingWindows.insert(window.id)
+            previewPanel.live.busy = workingWindows
+        }
+        Task { @MainActor [weak self, windowService] in
+            let outcome = await windowService.perform(control, on: window)
+            guard let self else { return }
+            self.workingWindows.remove(window.id)
+            if outcome == .failed { NSSound.beep() }
+            // The user may have moved on while the app was busy; do not pull them back.
+            guard self.previewPanel.isShowing, self.dockObserver.currentHoveredPID == item.pid else { return }
+            if outcome == .needsAttention {
+                self.dismissPreview()
+                if case .closeTab(let tab) = control {
+                    self.windowService.selectTab(tab, in: window)
+                } else {
+                    self.windowService.raiseWindow(window)
+                }
+            } else {
+                self.refreshPreview(for: item, keepsPlace: true)
+            }
+        }
+    }
+
+    private func dismissPreview() {
+        dockObserver.resetHoverState()
+        hidePreview()
+    }
+
+    private func hidePreview() {
         previewRequestID = UUID()
+        liveTask?.cancel()
+        liveTask = nil
         previewPanel.hide()
+    }
+
+    public func dockObserverDidUnhover(_ observer: DockObserver) {
+        hidePreview()
     }
 
     @objc private func settingsDidChange(_ notification: Notification) {
@@ -184,8 +259,7 @@ public class AppDelegate: NSObject, NSApplicationDelegate, DockObserverDelegate,
 
     private func applyPreferences() {
         preferences.synchronize()
-        previewRequestID = UUID()
-        previewPanel.hide()
+        hidePreview()
         dockObserver.dismissalDelay = preferences.dismissalDelay
         permissions.checkPermissions()
         if preferences.previewsEnabled,

@@ -135,7 +135,7 @@ struct ToolSettingsView: View {
 
     @ViewBuilder
     private func dockSettings(_ value: ToolSettingsSnapshot) -> some View {
-        Section("Previews") {
+        Section {
             Toggle("Show window previews when hovering the Dock", isOn: toggle(value.previewsEnabled ?? true, key: "previewsEnabled"))
             Toggle("Show browser tabs", isOn: toggle(value.showsTabs ?? true, key: "showsTabs"))
             Picker("Keep previews open after leaving", selection: setting(value.dismissalDelay ?? 0.6, key: "dismissalDelay")) {
@@ -146,6 +146,10 @@ struct ToolSettingsView: View {
                     Text("\(current, specifier: "%.2f") seconds").tag(current)
                 }
             }
+        } header: {
+            Text("Previews")
+        } footer: {
+            footnote("Point at a window for its close, minimize and full screen buttons, or at a tab to close just that tab. A click, a key press, or moving on past the preview closes it right away.")
         }
         // Shown only when the installed DockPeek has these features.
         if let switcher = value.switcherEnabled {
@@ -154,7 +158,7 @@ struct ToolSettingsView: View {
             } header: {
                 Text("Window Switcher")
             } footer: {
-                footnote("Hold Option and press Tab to move through every open window. Release Option to switch.")
+                footnote("Hold Option and press Tab to move through every open window. Release Option to switch, or press W to close the window or M to minimize it.")
             }
         }
         if value.dockClickHidesFrontApp != nil || value.dockScrollCyclesWindows != nil || value.dockMiddleClickOpensWindow != nil {
