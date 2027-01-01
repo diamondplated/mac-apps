@@ -13,7 +13,7 @@
 # (max abs diff 0.00114). Measured beats tabulated — but if a future model
 # trips on it, 2.7.1 is the fallback that is inside coremltools' tested range
 # and still clears the critical advisory.
-torch==2.15.0
+torch==2.16.0
 coremltools==9.0
 # open_clip 3.x needs the trace in convert_openclip.py that skips PyTorch's
 # fused attention kernel; coremltools 9.0 can't convert that op. 4.x builds
